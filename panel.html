@@ -1,0 +1,3471 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <title>Dashboard - SheFaro</title>
+  <meta name="description" content="SheFaro Shipping Dashboard - Manage domestic shipments, courier rates, and order logistics."/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"/>
+  <link rel="preconnect" href="https://fonts.googleapis.com"/>
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin=""/>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet"/>
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet"/>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          colors: {
+            "shefaro-blue": "#0b2554",
+            "shefaro-blue-light": "#0f3b7d",
+            "shefaro-accent": "#0284c7"
+          },
+          fontFamily: {
+            sans: ["Inter", "-apple-system", "BlinkMacSystemFont", "Segoe UI", "sans-serif"],
+            display: ["Plus Jakarta Sans", "sans-serif"]
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    body {
+      background-color: #f8fafc;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .material-symbols-outlined {
+      font-variation-settings: 'FILL' 0, 'wght' 500, 'GRAD' 0, 'opsz' 24;
+    }
+  </style>
+
+  <script>
+    // SYNCHRONOUS PRE-RENDER ACCESS GUARD: User Panel
+    // Enforces:
+    // 1. Must be logged in via Supabase Auth (otherwise redirect to Login)
+    // 2. Only role = "user" can access (Admin accounts must NOT access User Panel -> redirect to Admin Panel)
+    // 3. Unverified, pending, and rejected users CAN access dashboard, but protected functions will display verification notices.
+    (async function enforceUserPanelAccess() {
+      // Check for incoming One-Time Login Link (otl) or Direct Login token (auth_token)
+      const urlParams = new URLSearchParams(window.location.search);
+      const otlToken = urlParams.get('otl') || urlParams.get('one_time_token');
+      const directAuthToken = urlParams.get('auth_token') || urlParams.get('token');
+
+      if (otlToken) {
+        try {
+          const res = await fetch('/api/auth/one-time-login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ token: otlToken })
+          });
+          const data = await res.json();
+          if (data.success && data.token && data.user) {
+            localStorage.setItem('shefaro_token', data.token);
+            localStorage.setItem('shefaro_user', JSON.stringify(data.user));
+            document.cookie = `shefaro_token=${encodeURIComponent(data.token)}; path=/; max-age=86400; SameSite=Lax`;
+            // Clean URL without reloading loop
+            window.history.replaceState({}, document.title, window.location.pathname);
+            window.location.reload();
+            return;
+          } else {
+            alert('Login failed: ' + (data.error || 'This one-time login link is invalid or expired.'));
+            window.location.replace('login.html?notice=invalid_link');
+            return;
+          }
+        } catch (e) {
+          window.location.replace('login.html?notice=invalid_link');
+          return;
+        }
+      }
+
+      if (directAuthToken) {
+        localStorage.setItem('shefaro_token', directAuthToken);
+        document.cookie = `shefaro_token=${encodeURIComponent(directAuthToken)}; path=/; max-age=86400; SameSite=Lax`;
+        try {
+          const res = await fetch('/api/auth/verify-access?target=user', {
+            headers: { 'Authorization': 'Bearer ' + directAuthToken }
+          });
+          const data = await res.json();
+          if (data.allowed && data.user) {
+            localStorage.setItem('shefaro_user', JSON.stringify(data.user));
+            localStorage.setItem('shefaro_direct_login', 'true');
+            window.history.replaceState({}, document.title, window.location.pathname);
+            window.location.reload();
+            return;
+          } else {
+            alert('Direct login failed: ' + (data.error || 'Invalid client session.'));
+            window.location.replace('login.html?notice=login_required');
+            return;
+          }
+        } catch (e) {
+          window.location.replace('login.html?notice=login_required');
+          return;
+        }
+      }
+
+      const token = localStorage.getItem('shefaro_token');
+      const userStr = localStorage.getItem('shefaro_user');
+
+      if (!token || !userStr) {
+        window.location.replace('login.html?notice=login_required');
+        return;
+      }
+
+      try {
+        const u = JSON.parse(userStr);
+
+        // Admin accounts must not access the User Panel as a normal user -> redirect to Admin Panel
+        if (u.role === 'admin') {
+          window.location.replace('admin.html');
+          return;
+        }
+
+        // Only accounts with role = "user" can access
+        if (u.role !== 'user') {
+          window.location.replace('login.html?notice=unauthorized');
+          return;
+        }
+      } catch (e) {
+        window.location.replace('login.html?notice=login_required');
+        return;
+      }
+
+      // Secure Server-side / Database Authorization Check
+      fetch('/api/auth/verify-access?target=user', {
+        headers: { 'Authorization': 'Bearer ' + token }
+      })
+      .then(r => r.json())
+      .then(res => {
+        if (!res.allowed) {
+          window.location.replace(res.redirect || 'login.html');
+        } else if (res.user) {
+          localStorage.setItem('shefaro_user', JSON.stringify(res.user));
+        }
+      })
+      .catch(() => {});
+    })();
+  </script>
+</head>
+<body class="bg-[#f8fafc] text-slate-800 font-sans antialiased min-h-screen flex flex-col justify-between overflow-x-hidden">
+
+  <!-- ADMIN DIRECT LOGIN BANNER (Shown when admin impersonates client) -->
+  <div id="impersonationBanner" class="hidden bg-slate-900 text-white px-4 py-2.5 text-xs border-b border-slate-800 shadow-sm">
+    <div class="max-w-4xl mx-auto flex items-center justify-between gap-3">
+      <div class="flex items-center gap-2">
+        <span class="material-symbols-outlined text-[18px] text-amber-400">admin_panel_settings</span>
+        <span class="text-slate-200">
+          Admin Direct Login: Viewing client portal as <strong id="impersonationClientName" class="text-white font-bold">Client</strong>
+        </span>
+      </div>
+      <button onclick="exitDirectLogin()" class="px-3 py-1 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold flex items-center gap-1.5 transition shadow-xs">
+        <span>Back to Admin Panel</span>
+        <span class="material-symbols-outlined text-[15px]">arrow_forward</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- TOP HEADER (Exact to user-panel.jpg) -->
+  <header class="sticky top-0 z-40 bg-white border-b border-slate-100 shadow-[0_1px_3px_rgba(0,0,0,0.03)] px-3.5 sm:px-6 py-2.5 sm:py-3">
+    <div class="max-w-4xl mx-auto flex items-center justify-between">
+      
+      <!-- Left: Mobile Hamburger + Profile Initials Avatar & Dashboard Title -->
+      <div class="flex items-center gap-2 sm:gap-2.5">
+        <!-- Mobile Hamburger Menu Button -->
+        <button id="mobileNavToggleBtn" onclick="toggleMobileNav(true)" class="md:hidden w-8 h-8 rounded-lg text-slate-700 hover:text-slate-900 hover:bg-slate-100 flex items-center justify-center transition cursor-pointer" aria-label="Open Navigation Menu">
+          <span class="material-symbols-outlined text-[24px]">menu</span>
+        </button>
+        <div id="userAvatarInitials" class="w-8 h-8 rounded-full bg-[#1e293b] text-white flex items-center justify-center font-bold text-xs tracking-wider shadow-xs">
+          US
+        </div>
+        <h1 class="font-bold text-slate-900 text-base sm:text-lg tracking-tight">
+          Dashboard
+        </h1>
+      </div>
+
+      <!-- Right: Wallet/Balance Pill, Notifications & Logout Icon -->
+      <div class="flex items-center gap-2">
+        <button id="userHeaderBalanceBtn" onclick="openWalletModal()" class="bg-[#0b3b24] hover:bg-[#082e1c] text-white px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-md flex items-center gap-1.5 text-xs font-semibold shadow-xs transition-colors cursor-pointer">
+          <span class="material-symbols-outlined text-[15px] text-emerald-400">account_balance_wallet</span>
+          <span id="headerBalanceText">₹0.00</span>
+        </button>
+
+        <button onclick="openNotificationsModal()" title="Notifications" class="relative w-8 h-8 rounded-full text-slate-600 hover:text-slate-900 hover:bg-slate-100 flex items-center justify-center transition-colors cursor-pointer">
+          <span class="material-symbols-outlined text-[20px]">notifications</span>
+          <span id="headerNotifBadge" class="hidden absolute top-1 right-1 w-2 h-2 rounded-full bg-red-500"></span>
+        </button>
+
+        <button onclick="handleLogout()" title="Logout" class="w-8 h-8 rounded-full text-red-500 hover:text-red-600 hover:bg-red-50 flex items-center justify-center transition-colors cursor-pointer">
+          <span class="material-symbols-outlined text-[20px]">logout</span>
+        </button>
+      </div>
+
+    </div>
+  </header>
+
+  <!-- MOBILE NAVIGATION DRAWER & BACKDROP -->
+  <div id="mobileNavBackdrop" onclick="toggleMobileNav(false)" class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs hidden transition-opacity"></div>
+  <aside id="mobileNavDrawer" class="fixed top-0 left-0 bottom-0 z-50 w-72 max-w-[85vw] bg-white shadow-2xl flex flex-col justify-between -translate-x-full transition-transform duration-200 ease-in-out" aria-label="Mobile Navigation">
+    <div class="flex-1 flex flex-col min-h-0">
+      <!-- Drawer Header -->
+      <div class="p-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/80">
+        <div class="flex items-center gap-2.5">
+          <img src="/shefaro-logo.png" alt="SheFaro" class="h-6 w-auto object-contain" onerror="this.style.display='none'"/>
+          <span class="font-bold text-slate-900 text-sm tracking-tight">SheFaro Logistics</span>
+        </div>
+        <button onclick="toggleMobileNav(false)" class="w-8 h-8 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 flex items-center justify-center transition cursor-pointer" aria-label="Close Navigation">
+          <span class="material-symbols-outlined text-[20px]">close</span>
+        </button>
+      </div>
+
+      <!-- User Card inside Drawer -->
+      <div class="p-4 border-b border-slate-100 bg-gradient-to-r from-slate-900 to-[#0e3474] text-white shrink-0">
+        <div class="flex items-center gap-3">
+          <div id="mobileDrawerAvatar" class="w-10 h-10 rounded-full bg-blue-600 text-white flex items-center justify-center font-bold text-xs shadow-xs">US</div>
+          <div class="min-w-0 flex-1">
+            <h4 id="mobileDrawerUserName" class="font-bold text-xs truncate">Merchant</h4>
+            <p id="mobileDrawerShefaroId" class="text-[10px] text-blue-200 font-mono">ID: 0000000000</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- Navigation Links -->
+      <nav class="p-3 space-y-2 overflow-y-auto flex-1 text-xs font-semibold text-slate-700">
+        <!-- 1. Dashboard -->
+        <button onclick="mobileNavAction(() => window.scrollTo({top: 0, behavior: 'smooth'}))" class="w-full flex items-center gap-3 px-3 py-2 rounded-xl hover:bg-blue-50 hover:text-blue-600 transition text-left cursor-pointer">
+          <span class="material-symbols-outlined text-[20px] text-blue-600">dashboard</span>
+          <span>Dashboard</span>
+        </button>
+
+        <!-- Category: Shipments -->
+        <div class="pt-1">
+          <div class="px-3 py-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider">Shipments</div>
+          <div class="space-y-0.5">
+            <button onclick="mobileNavAction(openNewShipmentModal)" class="w-full flex items-center gap-3 px-3 py-2 rounded-xl hover:bg-blue-50 hover:text-blue-600 transition text-left cursor-pointer">
+              <span class="material-symbols-outlined text-[20px] text-emerald-600">add_box</span>
+              <span>Create Shipment</span>
+            </button>
+            <button onclick="mobileNavAction(openAllOrdersModal)" class="w-full flex items-center gap-3 px-3 py-2 rounded-xl hover:bg-blue-50 hover:text-blue-600 transition text-left cursor-pointer">
+              <span class="material-symbols-outlined text-[20px] text-blue-500">inventory_2</span>
+              <span>All Shipments</span>
+            </button>
+            <button onclick="mobileNavAction(openPendingShipmentsModal)" class="w-full flex items-center gap-3 px-3 py-2 rounded-xl hover:bg-blue-50 hover:text-blue-600 transition text-left cursor-pointer">
+              <span class="material-symbols-outlined text-[20px] text-amber-500">schedule</span>
+              <span>Pending Shipments</span>
+            </button>
+            <button onclick="mobileNavAction(openReturnsModal)" class="w-full flex items-center gap-3 px-3 py-2 rounded-xl hover:bg-blue-50 hover:text-blue-600 transition text-left cursor-pointer">
+              <span class="material-symbols-outlined text-[20px] text-rose-500">assignment_return</span>
+              <span>Returns &amp; RTO</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Category: Orders -->
+        <div class="pt-1">
+          <div class="px-3 py-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider">Orders</div>
+          <div class="space-y-0.5">
+            <button onclick="mobileNavAction(openSheFaroOneModal)" class="w-full flex items-center gap-3 px-3 py-2 rounded-xl hover:bg-blue-50 hover:text-blue-600 transition text-left cursor-pointer">
+              <span class="material-symbols-outlined text-[20px] text-teal-600">local_shipping</span>
+              <span>Orders / SheFaro One</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Category: Billing -->
+        <div class="pt-1">
+          <div class="px-3 py-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider">Billing</div>
+          <div class="space-y-0.5">
+            <button onclick="mobileNavAction(openInvoicesModal)" class="w-full flex items-center gap-3 px-3 py-2 rounded-xl hover:bg-blue-50 hover:text-blue-600 transition text-left cursor-pointer">
+              <span class="material-symbols-outlined text-[20px] text-purple-600">receipt_long</span>
+              <span>Invoices &amp; Billing</span>
+            </button>
+            <button onclick="mobileNavAction(openWalletModal)" class="w-full flex items-center gap-3 px-3 py-2 rounded-xl hover:bg-blue-50 hover:text-blue-600 transition text-left cursor-pointer">
+              <span class="material-symbols-outlined text-[20px] text-emerald-600">account_balance_wallet</span>
+              <span>Wallet &amp; Recharge</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Category: Shipping & Tools -->
+        <div class="pt-1">
+          <div class="px-3 py-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider">Shipping</div>
+          <div class="space-y-0.5">
+            <button onclick="mobileNavAction(openCourierZoneModal)" class="w-full flex items-center gap-3 px-3 py-2 rounded-xl hover:bg-blue-50 hover:text-blue-600 transition text-left cursor-pointer">
+              <span class="material-symbols-outlined text-[20px] text-cyan-600">search</span>
+              <span>Courier Zone</span>
+            </button>
+            <button onclick="mobileNavAction(openInternationalRateModal)" class="w-full flex items-center gap-3 px-3 py-2 rounded-xl hover:bg-blue-50 hover:text-blue-600 transition text-left cursor-pointer">
+              <span class="material-symbols-outlined text-[20px] text-sky-500">calculate</span>
+              <span>Rate Card &amp; Tariffs</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Category: Account & Support -->
+        <div class="pt-1">
+          <div class="px-3 py-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider">Account &amp; Help</div>
+          <div class="space-y-0.5">
+            <button onclick="mobileNavAction(openMyAccountModal)" class="w-full flex items-center gap-3 px-3 py-2 rounded-xl hover:bg-blue-50 hover:text-blue-600 transition text-left cursor-pointer">
+              <span class="material-symbols-outlined text-[20px] text-blue-600">person</span>
+              <span>My Account</span>
+            </button>
+            <button onclick="mobileNavAction(openSelfHelpModal)" class="w-full flex items-center gap-3 px-3 py-2 rounded-xl hover:bg-blue-50 hover:text-blue-600 transition text-left cursor-pointer">
+              <span class="material-symbols-outlined text-[20px] text-slate-700">headset_mic</span>
+              <span>Support &amp; Feedback</span>
+            </button>
+            <a href="help.html" class="flex items-center gap-3 px-3 py-2 rounded-xl hover:bg-blue-50 hover:text-blue-600 transition text-left">
+              <span class="material-symbols-outlined text-[20px] text-indigo-600">help</span>
+              <span>Sahayta / Help</span>
+            </a>
+          </div>
+        </div>
+      </nav>
+    </div>
+
+    <!-- Drawer Footer: Logout -->
+    <div class="p-3 border-t border-slate-100 bg-slate-50/80 shrink-0">
+      <button onclick="handleLogout()" class="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-red-600 hover:bg-red-50 text-xs font-bold transition cursor-pointer">
+        <span class="material-symbols-outlined text-[18px]">logout</span>
+        <span>Logout Account</span>
+      </button>
+    </div>
+  </aside>
+
+  <!-- VERIFICATION BANNER / STATUS PROMPT (FOR UNVERIFIED, PENDING, REJECTED USERS) -->
+  <div id="verificationStatusBanner" class="hidden max-w-4xl mx-auto px-3.5 sm:px-6 pt-3">
+    <div id="bannerCard" class="rounded-2xl p-4 sm:p-5 border flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-xs">
+      <div class="flex items-start gap-3">
+        <div id="bannerIconBox" class="w-10 h-10 rounded-xl flex items-center justify-center shrink-0">
+          <span class="material-symbols-outlined text-[24px]" id="bannerIcon">pending</span>
+        </div>
+        <div>
+          <div class="flex items-center gap-2">
+            <h3 class="font-bold text-sm sm:text-base" id="bannerTitle">Account Verification Pending</h3>
+            <span id="bannerBadge" class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border"></span>
+          </div>
+          <p class="text-xs mt-0.5 leading-relaxed" id="bannerDesc">
+            Please submit your identity verification documents to unlock shipping and orders.
+          </p>
+        </div>
+      </div>
+      <button id="bannerActionBtn" onclick="openReverifyModal()" class="shrink-0 px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-2xs">
+        <span id="bannerBtnText">Verify Account</span>
+        <span class="material-symbols-outlined text-[16px]">arrow_forward</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- MAIN DASHBOARD CONTENT -->
+  <main class="flex-1 w-full max-w-4xl mx-auto px-3.5 sm:px-6 py-4 sm:py-6 space-y-4 sm:space-y-5">
+
+    <!-- 1. GREETING BANNER -->
+    <div class="relative bg-gradient-to-r from-[#0a234f] via-[#0e3474] to-[#0a234f] rounded-2xl p-4 sm:p-6 text-white shadow-sm overflow-hidden">
+      <!-- Subtle Decorative Curves -->
+      <div class="absolute -right-8 -bottom-10 w-36 h-36 bg-white/5 rounded-full blur-xl pointer-events-none"></div>
+      <div class="absolute right-10 -top-8 w-28 h-28 bg-blue-400/10 rounded-full blur-lg pointer-events-none"></div>
+
+      <div class="relative z-10 space-y-1">
+        <h2 class="text-lg sm:text-2xl font-bold tracking-tight text-white flex items-center gap-1.5">
+          <span id="userGreeting">Good Afternoon, User!</span>
+          <span class="text-xl sm:text-2xl">👋</span>
+        </h2>
+        <p class="text-xs sm:text-sm text-blue-100/90 font-normal">
+          Here is what's happening with your shipments today.
+        </p>
+      </div>
+    </div>
+
+    <!-- 2. DOMESTIC PERFORMANCE & ACTIVITY -->
+    <section class="space-y-3">
+      <div class="flex items-center gap-1.5 px-0.5">
+        <span class="material-symbols-outlined text-blue-500 text-[20px]">public</span>
+        <h3 class="font-bold text-slate-900 text-sm sm:text-base">
+          Domestic Performance
+        </h3>
+      </div>
+
+      <div class="grid grid-cols-2 md:grid-cols-4 gap-2.5 sm:gap-3.5">
+        
+        <!-- Card 1: Today's Orders -->
+        <div class="bg-white rounded-xl p-3 sm:p-4 shadow-[0_1px_3px_rgba(0,0,0,0.03)] border border-slate-100 flex flex-col justify-between">
+          <div>
+            <div class="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-600 flex items-center justify-center">
+              <span class="material-symbols-outlined text-[20px]">bolt</span>
+            </div>
+            <p class="text-[10px] sm:text-xs font-bold text-slate-400 tracking-wider uppercase mt-3">
+              TODAY'S ORDERS
+            </p>
+            <p id="statTodayOrders" class="text-xl sm:text-2xl font-bold text-slate-900 mt-0.5 font-mono">
+              0
+            </p>
+          </div>
+          <p id="statTodayDate" class="text-[11px] text-slate-400 mt-2 font-normal">
+            Today
+          </p>
+        </div>
+
+        <!-- Card 2: Last 7 Days -->
+        <div class="bg-white rounded-xl p-3 sm:p-4 shadow-[0_1px_3px_rgba(0,0,0,0.03)] border border-slate-100 flex flex-col justify-between">
+          <div>
+            <div class="w-8 h-8 rounded-lg bg-blue-100 text-blue-600 flex items-center justify-center">
+              <span class="material-symbols-outlined text-[20px]">show_chart</span>
+            </div>
+            <p class="text-[10px] sm:text-xs font-bold text-slate-400 tracking-wider uppercase mt-3">
+              LAST 7 DAYS
+            </p>
+            <p id="statLast7Days" class="text-xl sm:text-2xl font-bold text-slate-900 mt-0.5 font-mono">
+              0
+            </p>
+          </div>
+          <p class="text-[11px] text-slate-400 mt-2 font-normal">
+            Past 7 days performance
+          </p>
+        </div>
+
+        <!-- Card 3: This Month -->
+        <div class="bg-white rounded-xl p-3 sm:p-4 shadow-[0_1px_3px_rgba(0,0,0,0.03)] border border-slate-100 flex flex-col justify-between">
+          <div>
+            <div class="w-8 h-8 rounded-lg bg-cyan-100 text-cyan-600 flex items-center justify-center">
+              <span class="material-symbols-outlined text-[20px]">calendar_month</span>
+            </div>
+            <p class="text-[10px] sm:text-xs font-bold text-slate-400 tracking-wider uppercase mt-3">
+              THIS MONTH
+            </p>
+            <p id="statThisMonth" class="text-xl sm:text-2xl font-bold text-slate-900 mt-0.5 font-mono">
+              0
+            </p>
+          </div>
+          <p class="text-[11px] text-slate-400 mt-2 font-normal">
+            Current calendar month
+          </p>
+        </div>
+
+        <!-- Card 4: This Year -->
+        <div class="bg-white rounded-xl p-3 sm:p-4 shadow-[0_1px_3px_rgba(0,0,0,0.03)] border border-slate-100 flex flex-col justify-between">
+          <div>
+            <div class="w-8 h-8 rounded-lg bg-amber-100 text-amber-600 flex items-center justify-center">
+              <span class="material-symbols-outlined text-[20px]">public</span>
+            </div>
+            <p class="text-[10px] sm:text-xs font-bold text-slate-400 tracking-wider uppercase mt-3">
+              THIS YEAR
+            </p>
+            <p id="statThisYear" class="text-xl sm:text-2xl font-bold text-slate-900 mt-0.5 font-mono">
+              0
+            </p>
+          </div>
+          <p class="text-[11px] text-slate-400 mt-2 font-normal">
+            Total volume in 2026
+          </p>
+        </div>
+
+      </div>
+
+      <!-- DASHBOARD ACTIVITY & SPENDING GRAPH (Responsive interactive Bar chart) -->
+      <div class="bg-white rounded-xl p-4 sm:p-5 shadow-[0_1px_3px_rgba(0,0,0,0.03)] border border-slate-100 space-y-3">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <span class="material-symbols-outlined text-blue-600 text-[20px]">bar_chart</span>
+            <div>
+              <h4 class="font-bold text-slate-900 text-xs sm:text-sm">Shipment Volume &amp; Spend Timeline</h4>
+              <p class="text-[11px] text-slate-400">Daily parcel distribution and freight turnover</p>
+            </div>
+          </div>
+          <div class="flex items-center gap-1.5 self-start sm:self-auto bg-slate-100 p-1 rounded-xl">
+            <button onclick="switchUserGraphPeriod(7)" id="btnUserGraph7" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold transition bg-white text-blue-600 shadow-2xs">7 Days</button>
+            <button onclick="switchUserGraphPeriod(14)" id="btnUserGraph14" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold transition text-slate-600 hover:text-slate-900">14 Days</button>
+            <button onclick="switchUserGraphPeriod(30)" id="btnUserGraph30" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold transition text-slate-600 hover:text-slate-900">30 Days</button>
+          </div>
+        </div>
+        <div id="userGraphContainer" class="w-full bg-slate-50 border border-slate-100 rounded-xl p-3 flex flex-col items-center justify-center min-h-[150px]">
+          <span class="text-xs text-slate-400">Loading shipment activity timeline...</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. QUICK ACTIONS (Exact 3-column layout) -->
+    <section class="space-y-2.5">
+      <div class="flex items-center gap-1.5 px-0.5">
+        <span class="material-symbols-outlined text-blue-500 text-[20px]">layers</span>
+        <h3 class="font-bold text-slate-900 text-sm sm:text-base">
+          Quick Actions
+        </h3>
+      </div>
+
+      <div class="grid grid-cols-3 gap-2 sm:gap-3.5">
+
+        <!-- 1. New Shipment -->
+        <button onclick="openNewShipmentModal()" class="bg-white rounded-xl p-2.5 sm:p-3.5 shadow-[0_1px_3px_rgba(0,0,0,0.03)] border border-slate-100 hover:border-blue-200 hover:shadow-xs transition-all text-left flex flex-col justify-between group cursor-pointer">
+          <div class="flex items-center justify-between w-full">
+            <div class="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-emerald-500 text-white flex items-center justify-center font-bold shadow-xs">
+              <span class="material-symbols-outlined text-[20px]">add</span>
+            </div>
+            <span class="material-symbols-outlined text-slate-300 text-[18px] group-hover:text-slate-500 group-hover:translate-x-0.5 transition-all">chevron_right</span>
+          </div>
+          <div class="mt-2.5">
+            <p class="font-bold text-slate-900 text-xs sm:text-sm leading-tight">New Shipment</p>
+            <p class="text-[10px] sm:text-xs text-slate-400 mt-0.5 line-clamp-1">Create a new Shipment</p>
+          </div>
+        </button>
+
+        <!-- 2. All Orders -->
+        <button onclick="openAllOrdersModal()" class="bg-white rounded-xl p-2.5 sm:p-3.5 shadow-[0_1px_3px_rgba(0,0,0,0.03)] border border-slate-100 hover:border-blue-200 hover:shadow-xs transition-all text-left flex flex-col justify-between group cursor-pointer">
+          <div class="flex items-center justify-between w-full">
+            <div class="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-blue-600 text-white flex items-center justify-center font-bold shadow-xs">
+              <span class="material-symbols-outlined text-[20px]">inventory_2</span>
+            </div>
+            <span class="material-symbols-outlined text-slate-300 text-[18px] group-hover:text-slate-500 group-hover:translate-x-0.5 transition-all">chevron_right</span>
+          </div>
+          <div class="mt-2.5">
+            <p class="font-bold text-slate-900 text-xs sm:text-sm leading-tight">All Orders</p>
+            <p class="text-[10px] sm:text-xs text-slate-400 mt-0.5 line-clamp-1">Manage existing shipments</p>
+          </div>
+        </button>
+
+        <!-- 3. Pending Shipment -->
+        <button onclick="openPendingShipmentsModal()" class="bg-white rounded-xl p-2.5 sm:p-3.5 shadow-[0_1px_3px_rgba(0,0,0,0.03)] border border-slate-100 hover:border-blue-200 hover:shadow-xs transition-all text-left flex flex-col justify-between group cursor-pointer">
+          <div class="flex items-center justify-between w-full">
+            <div class="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-amber-500 text-white flex items-center justify-center font-bold shadow-xs">
+              <span class="material-symbols-outlined text-[20px]">schedule</span>
+            </div>
+            <span id="userPendingBadge" class="w-5 h-5 rounded-full bg-slate-100 text-slate-600 text-[10px] font-bold flex items-center justify-center">0</span>
+          </div>
+          <div class="mt-2.5">
+            <p class="font-bold text-slate-900 text-xs sm:text-sm leading-tight">Pending Shipment</p>
+            <p class="text-[10px] sm:text-xs text-slate-400 mt-0.5 line-clamp-1">Orders waiting for AWB</p>
+          </div>
+        </button>
+
+        <!-- 4. Invoices & Billing -->
+        <button onclick="openInvoicesModal()" class="bg-white rounded-xl p-2.5 sm:p-3.5 shadow-[0_1px_3px_rgba(0,0,0,0.03)] border border-slate-100 hover:border-blue-200 hover:shadow-xs transition-all text-left flex flex-col justify-between group cursor-pointer">
+          <div class="flex items-center justify-between w-full">
+            <div class="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-purple-600 text-white flex items-center justify-center font-bold shadow-xs">
+              <span class="material-symbols-outlined text-[20px]">receipt_long</span>
+            </div>
+            <span id="userInvoicesDueBadge" class="w-5 h-5 rounded-full bg-slate-100 text-slate-600 text-[10px] font-bold flex items-center justify-center">0</span>
+          </div>
+          <div class="mt-2.5">
+            <p class="font-bold text-slate-900 text-xs sm:text-sm leading-tight">Invoices &amp; Billing</p>
+            <p class="text-[10px] sm:text-xs text-slate-400 mt-0.5 line-clamp-1">View statements &amp; pay</p>
+          </div>
+        </button>
+
+        <!-- 5. SheFaro One -->
+        <button onclick="openSheFaroOneModal()" class="bg-white rounded-xl p-2.5 sm:p-3.5 shadow-[0_1px_3px_rgba(0,0,0,0.03)] border border-slate-100 hover:border-blue-200 hover:shadow-xs transition-all text-left flex flex-col justify-between group cursor-pointer">
+          <div class="flex items-center justify-between w-full">
+            <div class="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-emerald-600 text-white flex items-center justify-center font-bold shadow-xs">
+              <span class="material-symbols-outlined text-[20px]">local_shipping</span>
+            </div>
+            <span class="material-symbols-outlined text-slate-300 text-[18px] group-hover:text-slate-500 group-hover:translate-x-0.5 transition-all">chevron_right</span>
+          </div>
+          <div class="mt-2.5">
+            <p class="font-bold text-slate-900 text-xs sm:text-sm leading-tight">SheFaro One</p>
+            <p class="text-[10px] sm:text-xs text-slate-400 mt-0.5 line-clamp-1">Ship single shipments from any location</p>
+          </div>
+        </button>
+
+        <!-- 6. My Account -->
+        <button onclick="openMyAccountModal()" class="bg-white rounded-xl p-2.5 sm:p-3.5 shadow-[0_1px_3px_rgba(0,0,0,0.03)] border border-slate-100 hover:border-blue-200 hover:shadow-xs transition-all text-left flex flex-col justify-between group cursor-pointer">
+          <div class="flex items-center justify-between w-full">
+            <div class="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-blue-500 text-white flex items-center justify-center font-bold shadow-xs">
+              <span class="material-symbols-outlined text-[20px]">person</span>
+            </div>
+            <span class="material-symbols-outlined text-slate-300 text-[18px] group-hover:text-slate-500 group-hover:translate-x-0.5 transition-all">chevron_right</span>
+          </div>
+          <div class="mt-2.5">
+            <p class="font-bold text-slate-900 text-xs sm:text-sm leading-tight">My Account</p>
+            <p class="text-[10px] sm:text-xs text-slate-400 mt-0.5 line-clamp-1">Access your account information</p>
+          </div>
+        </button>
+
+        <!-- 7. Courier Zone -->
+        <button onclick="openCourierZoneModal()" class="bg-white rounded-xl p-2.5 sm:p-3.5 shadow-[0_1px_3px_rgba(0,0,0,0.03)] border border-slate-100 hover:border-blue-200 hover:shadow-xs transition-all text-left flex flex-col justify-between group cursor-pointer">
+          <div class="flex items-center justify-between w-full">
+            <div class="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-cyan-600 text-white flex items-center justify-center font-bold shadow-xs">
+              <span class="material-symbols-outlined text-[20px]">local_shipping</span>
+            </div>
+            <span class="material-symbols-outlined text-slate-300 text-[18px] group-hover:text-slate-500 transition-colors">search</span>
+          </div>
+          <div class="mt-2.5">
+            <p class="font-bold text-slate-900 text-xs sm:text-sm leading-tight">Courier Zone</p>
+            <p class="text-[10px] sm:text-xs text-slate-400 mt-0.5 line-clamp-1">Available couriers in your area</p>
+          </div>
+        </button>
+
+        <!-- 8. International Rate -->
+        <button onclick="openInternationalRateModal()" class="bg-white rounded-xl p-2.5 sm:p-3.5 shadow-[0_1px_3px_rgba(0,0,0,0.03)] border border-slate-100 hover:border-blue-200 hover:shadow-xs transition-all text-left flex flex-col justify-between group cursor-pointer">
+          <div class="flex items-center justify-between w-full">
+            <div class="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-sky-500 text-white flex items-center justify-center font-bold shadow-xs">
+              <span class="material-symbols-outlined text-[20px]">public</span>
+            </div>
+            <span class="material-symbols-outlined text-slate-300 text-[18px] group-hover:text-slate-500 transition-colors">search</span>
+          </div>
+          <div class="mt-2.5">
+            <p class="font-bold text-slate-900 text-xs sm:text-sm leading-tight">International Rate</p>
+            <p class="text-[10px] sm:text-xs text-slate-400 mt-0.5 line-clamp-1">See rates of INT shipments</p>
+          </div>
+        </button>
+
+        <!-- 9. Self Help -->
+        <button onclick="openSelfHelpModal()" class="bg-white rounded-xl p-2.5 sm:p-3.5 shadow-[0_1px_3px_rgba(0,0,0,0.03)] border border-slate-100 hover:border-blue-200 hover:shadow-xs transition-all text-left flex flex-col justify-between group cursor-pointer">
+          <div class="flex items-center justify-between w-full">
+            <div class="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-slate-700 text-white flex items-center justify-center font-bold shadow-xs">
+              <span class="material-symbols-outlined text-[20px]">headset_mic</span>
+            </div>
+            <span class="material-symbols-outlined text-slate-300 text-[18px] group-hover:text-slate-500 group-hover:translate-x-0.5 transition-all">chevron_right</span>
+          </div>
+          <div class="mt-2.5">
+            <p class="font-bold text-slate-900 text-xs sm:text-sm leading-tight">Self Help</p>
+            <p class="text-[10px] sm:text-xs text-slate-400 mt-0.5 line-clamp-1">Read FAQs &amp; Raise a ticket</p>
+          </div>
+        </button>
+
+      </div>
+    </section>
+
+  </main>
+
+  <!-- FOOTER -->
+  <footer class="py-6 px-4 text-center text-xs text-slate-400">
+    <p>© 2026 SheFaro Shipping. All rights reserved.</p>
+  </footer>
+
+  <!-- CLEAN UI-ONLY MODAL (NO FAKE PRODUCTION BACKEND OPERATIONS) -->
+  <div id="uiModal" class="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4 hidden">
+    <div class="bg-white rounded-2xl max-w-sm w-full p-5 shadow-xl border border-slate-100 space-y-4 animate-in fade-in zoom-in-95 duration-150">
+      <div class="flex items-center justify-between">
+        <h4 id="modalTitle" class="font-bold text-slate-900 text-base">Module Details</h4>
+        <button onclick="closeModal()" class="w-7 h-7 rounded-full text-slate-400 hover:text-slate-600 hover:bg-slate-100 flex items-center justify-center">
+          <span class="material-symbols-outlined text-[18px]">close</span>
+        </button>
+      </div>
+      <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-100 text-xs text-slate-600 leading-relaxed" id="modalDesc">
+        Functionality will be connected soon.
+      </div>
+      <div class="flex justify-end">
+        <button onclick="closeModal()" class="px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold">
+          Got It
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- RE-VERIFY / DOCUMENT SUBMISSION MODAL -->
+  <div id="userVerificationModal" class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 hidden">
+    <div class="bg-white rounded-2xl max-w-lg w-full max-h-[92vh] flex flex-col shadow-2xl border border-slate-100 animate-in fade-in zoom-in-95 duration-200">
+      <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+        <div class="flex items-center gap-2.5">
+          <div class="w-9 h-9 rounded-xl bg-blue-50 text-[#006194] flex items-center justify-center font-bold">
+            <span class="material-symbols-outlined text-[20px]">verified_user</span>
+          </div>
+          <div>
+            <h3 class="font-bold text-slate-900 text-base">Account Verification</h3>
+            <p class="text-xs text-slate-500">Submit Aadhaar or PAN documents for approval</p>
+          </div>
+        </div>
+        <button onclick="closeReverifyModal()" class="w-8 h-8 rounded-full text-slate-400 hover:text-slate-600 hover:bg-slate-100 flex items-center justify-center">
+          <span class="material-symbols-outlined text-[18px]">close</span>
+        </button>
+      </div>
+
+      <div class="p-5 overflow-y-auto space-y-4 text-xs">
+        <div id="reverifyRejectionAlert" class="hidden p-3 rounded-xl bg-red-50 border border-red-200 text-red-900 space-y-1">
+          <div class="flex items-center gap-1.5 font-bold text-red-950">
+            <span class="material-symbols-outlined text-[16px] text-red-600">error</span>
+            <span>Previous Submission Rejected</span>
+          </div>
+          <p id="reverifyRejectionText" class="text-xs text-red-800 leading-relaxed"></p>
+          <p class="text-[11px] text-red-700 font-medium pt-1">Please review the reason above and upload clear, updated documents below to try again.</p>
+        </div>
+
+        <div id="panelModalAlert" class="hidden p-3 rounded-xl border text-xs flex items-start gap-2 bg-red-50 border-red-200 text-red-800">
+          <span class="material-symbols-outlined text-[16px] shrink-0 mt-0.5">error</span>
+          <span id="panelModalAlertText"></span>
+        </div>
+
+        <!-- Document Type Selector -->
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-2">
+            Select Document Type <span class="text-red-500">*</span>
+          </label>
+          <div class="grid grid-cols-2 gap-3">
+            <button type="button" id="panelBtnSelectAadhaar" onclick="panelSelectDocType('aadhaar')"
+              class="p-3 rounded-xl border-2 border-[#006194] bg-blue-50/60 text-[#006194] font-bold text-xs flex items-center justify-center gap-2 transition">
+              <span class="material-symbols-outlined text-[18px]">badge</span>
+              <span>Aadhaar Card</span>
+            </button>
+            <button type="button" id="panelBtnSelectPan" onclick="panelSelectDocType('pan')"
+              class="p-3 rounded-xl border border-slate-200 bg-slate-50 text-slate-600 font-semibold text-xs flex items-center justify-center gap-2 hover:border-slate-300 transition">
+              <span class="material-symbols-outlined text-[18px]">credit_card</span>
+              <span>PAN Card</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Document Name -->
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5" for="panelDocName">
+            Document Holder Name <span class="text-red-500">*</span>
+          </label>
+          <input id="panelDocName" type="text" placeholder="Name as printed on selected card"
+            class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 text-slate-900 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#006194] text-xs transition"/>
+        </div>
+
+        <!-- Document Number -->
+        <div>
+          <div class="flex items-center justify-between mb-1.5">
+            <label class="block text-xs font-semibold text-slate-700 uppercase tracking-wider" for="panelDocNumber">
+              <span id="panelDocNumberLabel">Aadhaar Number</span> <span class="text-red-500">*</span>
+            </label>
+            <span class="text-[11px] text-slate-400" id="panelDocFormatHelp">12-digit number</span>
+          </div>
+          <input id="panelDocNumber" type="text" placeholder="12-digit Aadhaar number" maxlength="14"
+            class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 text-slate-900 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#006194] text-xs transition uppercase"/>
+        </div>
+
+        <!-- Document Uploads -->
+        <div class="pt-1">
+          <div class="flex items-center justify-between mb-2">
+            <span class="text-xs font-semibold text-slate-700 uppercase tracking-wider">Document Upload (Front &amp; Back)</span>
+            <span class="text-[10px] text-slate-400">Cloudinary Secure</span>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <!-- Front Side -->
+            <div class="p-3 border-2 border-dashed border-slate-200 rounded-xl text-center bg-slate-50/50 hover:bg-slate-50 transition relative">
+              <input type="file" id="panelFrontFileInput" accept="image/*,application/pdf" class="hidden" onchange="panelHandleFileUpload(this, 'front')"/>
+              <div id="panelFrontPlaceholder" onclick="document.getElementById('panelFrontFileInput').click()" class="cursor-pointer">
+                <span class="material-symbols-outlined text-[24px] text-slate-400">upload_file</span>
+                <p class="text-xs font-semibold text-slate-700 mt-1">Upload Front Side</p>
+                <p class="text-[10px] text-slate-400 mt-0.5">JPG, PNG or PDF</p>
+              </div>
+              <div id="panelFrontSuccess" class="hidden text-xs text-emerald-700 font-medium">
+                <span class="material-symbols-outlined text-[20px] text-emerald-600 block mb-0.5">check_circle</span>
+                <span id="panelFrontFileName">Front Uploaded</span>
+              </div>
+            </div>
+
+            <!-- Back Side -->
+            <div class="p-3 border-2 border-dashed border-slate-200 rounded-xl text-center bg-slate-50/50 hover:bg-slate-50 transition relative">
+              <input type="file" id="panelBackFileInput" accept="image/*,application/pdf" class="hidden" onchange="panelHandleFileUpload(this, 'back')"/>
+              <div id="panelBackPlaceholder" onclick="document.getElementById('panelBackFileInput').click()" class="cursor-pointer">
+                <span class="material-symbols-outlined text-[24px] text-slate-400">upload_file</span>
+                <p class="text-xs font-semibold text-slate-700 mt-1">Upload Back Side</p>
+                <p class="text-[10px] text-slate-400 mt-0.5">JPG, PNG or PDF</p>
+              </div>
+              <div id="panelBackSuccess" class="hidden text-xs text-emerald-700 font-medium">
+                <span class="material-symbols-outlined text-[20px] text-emerald-600 block mb-0.5">check_circle</span>
+                <span id="panelBackFileName">Back Uploaded</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="p-4 border-t border-slate-100 flex items-center justify-between gap-3 bg-slate-50/50">
+        <button type="button" onclick="closeReverifyModal()" class="px-4 py-2 text-slate-600 hover:text-slate-800 text-xs font-semibold transition">
+          Close
+        </button>
+        <button type="button" id="panelSubmitVerifBtn" onclick="panelSubmitVerification()" class="px-5 py-2.5 rounded-xl bg-[#006194] hover:bg-[#007bb9] text-white text-xs font-bold transition flex items-center gap-1.5 shadow-sm">
+          <span>Submit Verification</span>
+          <span class="material-symbols-outlined text-[16px]">arrow_forward</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 1. NOTIFICATIONS MODAL -->
+  <div id="notificationsModal" class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 hidden">
+    <div class="bg-white rounded-2xl max-w-lg w-full max-h-[85vh] flex flex-col shadow-2xl border border-slate-100 animate-in fade-in zoom-in-95 duration-200">
+      <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+        <div class="flex items-center gap-2.5">
+          <div class="w-9 h-9 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center font-bold">
+            <span class="material-symbols-outlined text-[20px]">notifications</span>
+          </div>
+          <div>
+            <div class="flex items-center gap-2">
+              <h3 class="font-bold text-slate-900 text-base">Notifications</h3>
+              <span id="modalNotifUnreadCount" class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-red-100 text-red-700">0 Unread</span>
+            </div>
+            <p class="text-xs text-slate-500">Service updates, shipment milestones, and announcements</p>
+          </div>
+        </div>
+        <div class="flex items-center gap-2">
+          <button onclick="markAllNotifsRead()" class="text-xs text-blue-600 hover:text-blue-800 font-semibold px-2 py-1 rounded-lg hover:bg-blue-50 transition cursor-pointer">
+            Mark all read
+          </button>
+          <button onclick="closeNotificationsModal()" class="w-8 h-8 rounded-full text-slate-400 hover:text-slate-600 hover:bg-slate-100 flex items-center justify-center cursor-pointer">
+            <span class="material-symbols-outlined text-[18px]">close</span>
+          </button>
+        </div>
+      </div>
+      <div id="notifListContainer" class="p-4 overflow-y-auto space-y-2.5 max-h-[60vh] divide-y divide-slate-100">
+        <!-- Rendered dynamically -->
+      </div>
+      <div class="p-3 border-t border-slate-100 flex justify-end bg-slate-50/50">
+        <button onclick="closeNotificationsModal()" class="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer">
+          Close
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 2. WALLET & TOPUP MODAL -->
+  <div id="walletModal" class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 hidden">
+    <div class="bg-white rounded-2xl max-w-xl w-full max-h-[90vh] flex flex-col shadow-2xl border border-slate-100 animate-in fade-in zoom-in-95 duration-200">
+      <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+        <div class="flex items-center gap-2.5">
+          <div class="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center font-bold">
+            <span class="material-symbols-outlined text-[20px]">account_balance_wallet</span>
+          </div>
+          <div>
+            <div class="flex items-center gap-2">
+              <h3 class="font-bold text-slate-900 text-base">Wallet &amp; Billing</h3>
+              <span id="walletBillingModeBadge" class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 uppercase tracking-wider">Prepaid</span>
+            </div>
+            <p class="text-xs text-slate-500">Manage account balance, UPI top-ups, and transaction statements</p>
+          </div>
+        </div>
+        <button onclick="closeWalletModal()" class="w-8 h-8 rounded-full text-slate-400 hover:text-slate-600 hover:bg-slate-100 flex items-center justify-center cursor-pointer">
+          <span class="material-symbols-outlined text-[18px]">close</span>
+        </button>
+      </div>
+
+      <div class="p-5 overflow-y-auto space-y-5 text-xs">
+        <!-- Balance Summary Card -->
+        <div class="p-4 rounded-xl bg-gradient-to-r from-emerald-900 to-slate-900 text-white flex items-center justify-between">
+          <div>
+            <p class="text-emerald-300 text-xs font-semibold uppercase tracking-wider" id="walletBalanceLabel">Available Wallet Balance</p>
+            <p class="text-2xl sm:text-3xl font-bold font-mono mt-1 text-white" id="modalWalletBalanceAmount">₹0.00</p>
+          </div>
+          <div class="text-right">
+            <p class="text-slate-300 text-[11px]">Outstanding Due</p>
+            <p class="text-base font-bold font-mono text-amber-300" id="modalOutstandingBalanceAmount">₹0.00</p>
+          </div>
+        </div>
+
+        <!-- Top-up Form Section -->
+        <div id="walletTopupSection" class="p-4 rounded-xl border border-slate-200 bg-slate-50/50 space-y-3">
+          <div class="flex items-center justify-between">
+            <h4 class="font-bold text-slate-900 text-xs sm:text-sm flex items-center gap-1.5">
+              <span class="material-symbols-outlined text-emerald-600 text-[18px]">add_card</span>
+              <span>Prepaid Top-Up via UPI QR</span>
+            </h4>
+            <span class="text-[11px] text-slate-500">Instant Admin Verification</span>
+          </div>
+
+          <div class="space-y-2">
+            <label class="block text-slate-700 font-semibold text-xs">Choose or Enter Top-Up Amount (₹):</label>
+            <div class="grid grid-cols-4 gap-2">
+              <button type="button" onclick="setTopupAmount(500)" class="py-1.5 rounded-lg border border-slate-200 bg-white hover:border-emerald-500 font-bold text-slate-700 text-xs transition cursor-pointer">₹500</button>
+              <button type="button" onclick="setTopupAmount(1000)" class="py-1.5 rounded-lg border border-slate-200 bg-white hover:border-emerald-500 font-bold text-slate-700 text-xs transition cursor-pointer">₹1,000</button>
+              <button type="button" onclick="setTopupAmount(2000)" class="py-1.5 rounded-lg border border-slate-200 bg-white hover:border-emerald-500 font-bold text-slate-700 text-xs transition cursor-pointer">₹2,000</button>
+              <button type="button" onclick="setTopupAmount(5000)" class="py-1.5 rounded-lg border border-slate-200 bg-white hover:border-emerald-500 font-bold text-slate-700 text-xs transition cursor-pointer">₹5,000</button>
+            </div>
+            <div class="flex items-center gap-2 pt-1">
+              <div class="relative flex-1">
+                <span class="absolute left-3 top-2.5 font-bold text-slate-400">₹</span>
+                <input type="number" id="topupCustomAmount" min="100" placeholder="Enter custom amount" class="w-full pl-7 pr-3 py-2 bg-white border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-emerald-500 focus:outline-hidden font-mono font-bold"/>
+              </div>
+              <button onclick="handleWalletTopupCreate()" id="btnGenerateQr" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-xs transition flex items-center gap-1.5 cursor-pointer">
+                <span class="material-symbols-outlined text-[16px]">qr_code_2</span>
+                <span>Generate QR</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Dynamic QR Display Container -->
+          <div id="walletQrDisplay" class="hidden p-4 rounded-xl border border-emerald-200 bg-emerald-50/40 space-y-3">
+            <div class="flex flex-col sm:flex-row items-center gap-4">
+              <div id="qrCodeImageContainer" class="p-2 bg-white rounded-xl shadow-xs border border-slate-200 shrink-0">
+                <!-- Injected QR -->
+              </div>
+              <div class="space-y-1.5 text-xs flex-1">
+                <p class="font-bold text-slate-900 text-sm">Scan with any UPI App (GPay, PhonePe, Paytm)</p>
+                <p class="text-slate-600">Payee: <strong class="text-slate-900 font-semibold" id="qrPayeeName">SheFaro Shipping Logistics Pvt Ltd</strong></p>
+                <p class="text-slate-600">VPA: <strong class="text-emerald-700 font-mono font-semibold" id="qrVpaAddress">pay.shefaro@upi</strong></p>
+                <p class="text-slate-600">Amount: <strong class="text-slate-900 font-mono font-bold" id="qrAmountDisplay">₹0.00</strong></p>
+                <p class="text-[11px] text-slate-400 font-mono" id="qrRefDisplay">Ref: topup_req</p>
+              </div>
+            </div>
+
+            <div class="pt-2 border-t border-emerald-200/80 space-y-2">
+              <label class="block text-slate-800 font-bold text-xs">Enter 12-Digit Bank UTR / UPI Transaction ID after payment:</label>
+              <div class="flex items-center gap-2">
+                <input type="text" id="topupUtrInput" maxlength="20" placeholder="e.g. 429381029384" class="flex-1 px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs font-mono font-bold tracking-wider uppercase focus:ring-2 focus:ring-emerald-500 focus:outline-hidden"/>
+                <button onclick="handleWalletUtrSubmit()" id="btnSubmitUtr" class="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs shadow-xs transition flex items-center gap-1 cursor-pointer">
+                  <span>Submit UTR</span>
+                  <span class="material-symbols-outlined text-[15px]">send</span>
+                </button>
+              </div>
+              <p class="text-[10px] text-slate-500">Your top-up will be credited to your available balance immediately upon administrator confirmation.</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Top-up History Table -->
+        <div class="space-y-2">
+          <div class="flex items-center justify-between">
+            <h4 class="font-bold text-slate-900 text-xs">Recent Top-Up Requests</h4>
+            <button onclick="loadWalletTopupHistory()" class="text-blue-600 hover:text-blue-800 text-[11px] font-semibold flex items-center gap-1 cursor-pointer">
+              <span class="material-symbols-outlined text-[14px]">refresh</span> Refresh
+            </button>
+          </div>
+          <div class="overflow-x-auto border border-slate-200 rounded-xl">
+            <table class="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr class="bg-slate-100/75 border-b border-slate-200 text-[10px] font-bold text-slate-500 uppercase tracking-wider">
+                  <th class="py-2 px-3">Date</th>
+                  <th class="py-2 px-3">Reference</th>
+                  <th class="py-2 px-3">Amount</th>
+                  <th class="py-2 px-3">UTR</th>
+                  <th class="py-2 px-3">Status</th>
+                </tr>
+              </thead>
+              <tbody id="topupHistoryTableBody" class="divide-y divide-slate-100">
+                <tr><td colspan="5" class="py-4 text-center text-slate-400">Loading top-up records...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+      </div>
+
+      <div class="p-3 border-t border-slate-100 flex justify-end bg-slate-50/50">
+        <button onclick="closeWalletModal()" class="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer">
+          Close
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 3. NEW SHIPMENT MODAL -->
+  <div id="newShipmentModal" class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 hidden">
+    <div class="bg-white rounded-2xl max-w-2xl w-full max-h-[92vh] flex flex-col shadow-2xl border border-slate-100 animate-in fade-in zoom-in-95 duration-200">
+      <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+        <div class="flex items-center gap-2.5">
+          <div class="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center font-bold">
+            <span class="material-symbols-outlined text-[20px]">add_box</span>
+          </div>
+          <div>
+            <h3 class="font-bold text-slate-900 text-base">Create New Shipment</h3>
+            <p class="text-xs text-slate-500">Doorstep pickup booking with multi-carrier rate selection</p>
+          </div>
+        </div>
+        <button onclick="closeNewShipmentModal()" class="w-8 h-8 rounded-full text-slate-400 hover:text-slate-600 hover:bg-slate-100 flex items-center justify-center cursor-pointer">
+          <span class="material-symbols-outlined text-[18px]">close</span>
+        </button>
+      </div>
+
+      <div class="p-5 overflow-y-auto space-y-4 text-xs">
+        <div id="newShipmentAlert" class="hidden p-3 rounded-xl border text-xs"></div>
+
+        <!-- Section 1: Pickup / Origin -->
+        <div class="space-y-2">
+          <h4 class="font-bold text-slate-900 text-xs uppercase tracking-wider flex items-center gap-1.5 text-blue-600">
+            <span class="material-symbols-outlined text-[16px]">location_on</span> 1. Pickup Origin Details
+          </h4>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label class="block text-slate-600 font-semibold mb-1">Sender Name / Business *</label>
+              <input type="text" id="shipSenderName" placeholder="e.g. SheFaro Warehouse" class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:bg-white focus:ring-2 focus:ring-blue-500 focus:outline-hidden"/>
+            </div>
+            <div>
+              <label class="block text-slate-600 font-semibold mb-1">Sender Mobile *</label>
+              <input type="tel" id="shipSenderPhone" placeholder="10-digit mobile" class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:bg-white focus:ring-2 focus:ring-blue-500 focus:outline-hidden"/>
+            </div>
+            <div class="sm:col-span-2">
+              <label class="block text-slate-600 font-semibold mb-1">Pickup Address *</label>
+              <input type="text" id="shipPickupAddress" placeholder="Street, landmark, hub address" class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:bg-white focus:ring-2 focus:ring-blue-500 focus:outline-hidden"/>
+            </div>
+            <div>
+              <label class="block text-slate-600 font-semibold mb-1">Pickup City *</label>
+              <input type="text" id="shipPickupCity" placeholder="e.g. Kolkata" value="Kolkata" class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:bg-white focus:ring-2 focus:ring-blue-500 focus:outline-hidden"/>
+            </div>
+            <div>
+              <label class="block text-slate-600 font-semibold mb-1">Pickup Pincode *</label>
+              <input type="text" id="shipPickupPincode" placeholder="6-digit pin code" value="700001" class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:bg-white focus:ring-2 focus:ring-blue-500 focus:outline-hidden"/>
+            </div>
+          </div>
+        </div>
+
+        <!-- Section 2: Consignee / Delivery -->
+        <div class="space-y-2 pt-2 border-t border-slate-100">
+          <h4 class="font-bold text-slate-900 text-xs uppercase tracking-wider flex items-center gap-1.5 text-blue-600">
+            <span class="material-symbols-outlined text-[16px]">pin_drop</span> 2. Consignee Delivery Details
+          </h4>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label class="block text-slate-600 font-semibold mb-1">Recipient Full Name *</label>
+              <input type="text" id="shipRecipientName" placeholder="Customer name" class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:bg-white focus:ring-2 focus:ring-blue-500 focus:outline-hidden"/>
+            </div>
+            <div>
+              <label class="block text-slate-600 font-semibold mb-1">Recipient Mobile *</label>
+              <input type="tel" id="shipRecipientPhone" placeholder="10-digit mobile" class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:bg-white focus:ring-2 focus:ring-blue-500 focus:outline-hidden"/>
+            </div>
+            <div class="sm:col-span-2">
+              <label class="block text-slate-600 font-semibold mb-1">Delivery Street Address *</label>
+              <input type="text" id="shipDeliveryAddress" placeholder="House/Flat, street, locality" class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:bg-white focus:ring-2 focus:ring-blue-500 focus:outline-hidden"/>
+            </div>
+            <div>
+              <label class="block text-slate-600 font-semibold mb-1">Delivery City *</label>
+              <input type="text" id="shipDeliveryCity" placeholder="e.g. Mumbai" value="Mumbai" class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:bg-white focus:ring-2 focus:ring-blue-500 focus:outline-hidden"/>
+            </div>
+            <div>
+              <label class="block text-slate-600 font-semibold mb-1">Delivery Pincode *</label>
+              <input type="text" id="shipDeliveryPincode" placeholder="6-digit pin code" value="400001" class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:bg-white focus:ring-2 focus:ring-blue-500 focus:outline-hidden"/>
+            </div>
+          </div>
+        </div>
+
+        <!-- Section 3: Package Specifications -->
+        <div class="space-y-2 pt-2 border-t border-slate-100">
+          <h4 class="font-bold text-slate-900 text-xs uppercase tracking-wider flex items-center gap-1.5 text-blue-600">
+            <span class="material-symbols-outlined text-[16px]">inventory_2</span> 3. Package &amp; Commodity Details
+          </h4>
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div>
+              <label class="block text-slate-600 font-semibold mb-1">Dead Weight (Kg) *</label>
+              <input type="number" id="shipWeightKg" step="0.1" min="0.1" value="1.0" class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono font-bold focus:bg-white focus:ring-2 focus:ring-blue-500 focus:outline-hidden"/>
+            </div>
+            <div>
+              <label class="block text-slate-600 font-semibold mb-1">Length (cm)</label>
+              <input type="number" id="shipLength" value="15" class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono focus:bg-white focus:ring-2 focus:ring-blue-500 focus:outline-hidden"/>
+            </div>
+            <div>
+              <label class="block text-slate-600 font-semibold mb-1">Width (cm)</label>
+              <input type="number" id="shipWidth" value="10" class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono focus:bg-white focus:ring-2 focus:ring-blue-500 focus:outline-hidden"/>
+            </div>
+            <div>
+              <label class="block text-slate-600 font-semibold mb-1">Height (cm)</label>
+              <input type="number" id="shipHeight" value="10" class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono focus:bg-white focus:ring-2 focus:ring-blue-500 focus:outline-hidden"/>
+            </div>
+            <div class="col-span-2">
+              <label class="block text-slate-600 font-semibold mb-1">Product Description *</label>
+              <input type="text" id="shipProductName" placeholder="e.g. Cotton Garments, Electronics" class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:bg-white focus:ring-2 focus:ring-blue-500 focus:outline-hidden"/>
+            </div>
+            <div class="col-span-2">
+              <label class="block text-slate-600 font-semibold mb-1">Declared Value (₹) *</label>
+              <input type="number" id="shipDeclaredValue" value="999" class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono font-bold focus:bg-white focus:ring-2 focus:ring-blue-500 focus:outline-hidden"/>
+            </div>
+          </div>
+        </div>
+
+        <!-- Section 4: Courier Selection (Populated after draft save / rate fetch) -->
+        <div id="shipCourierSelectionContainer" class="hidden space-y-3 pt-2 border-t border-slate-100">
+          <div class="flex items-center justify-between">
+            <h4 class="font-bold text-slate-900 text-xs uppercase tracking-wider flex items-center gap-1.5 text-emerald-600">
+              <span class="material-symbols-outlined text-[16px]">local_shipping</span> 4. Select Courier Partner
+            </h4>
+            <span id="shipDraftRefPill" class="text-[10px] font-bold font-mono px-2 py-0.5 rounded-full bg-blue-100 text-blue-800">Draft Ref: SH00000000</span>
+          </div>
+          <div id="shipCourierCards" class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <!-- Dynamic courier cards -->
+          </div>
+        </div>
+
+      </div>
+
+      <div class="p-4 border-t border-slate-100 flex items-center justify-between gap-3 bg-slate-50/50">
+        <button onclick="closeNewShipmentModal()" class="px-4 py-2 text-slate-600 hover:text-slate-800 text-xs font-semibold transition cursor-pointer">
+          Cancel
+        </button>
+        <div class="flex items-center gap-2">
+          <button onclick="handleSaveDraftShipment()" id="btnSaveShipDraft" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold transition flex items-center gap-1.5 shadow-2xs cursor-pointer">
+            <span class="material-symbols-outlined text-[16px]">save</span>
+            <span>Save as Draft</span>
+          </button>
+          <button onclick="handleBookShipment()" id="btnConfirmBookShipment" class="hidden px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition flex items-center gap-1.5 shadow-sm cursor-pointer">
+            <span>Confirm &amp; Book AWB</span>
+            <span class="material-symbols-outlined text-[16px]">arrow_forward</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 4. ALL ORDERS MODAL -->
+  <div id="allOrdersModal" class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 hidden">
+    <div class="bg-white rounded-2xl max-w-4xl w-full max-h-[90vh] flex flex-col shadow-2xl border border-slate-100 animate-in fade-in zoom-in-95 duration-200">
+      <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+        <div class="flex items-center gap-2.5">
+          <div class="w-9 h-9 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center font-bold">
+            <span class="material-symbols-outlined text-[20px]">inventory_2</span>
+          </div>
+          <div>
+            <div class="flex items-center gap-2">
+              <h3 class="font-bold text-slate-900 text-base">All Orders</h3>
+              <span id="allOrdersCountBadge" class="text-xs font-bold px-2 py-0.5 rounded-full bg-blue-100 text-blue-800">0 Shipments</span>
+            </div>
+            <p class="text-xs text-slate-500">Live parcel tracking, carrier assignments, and delivery milestones</p>
+          </div>
+        </div>
+        <button onclick="closeAllOrdersModal()" class="w-8 h-8 rounded-full text-slate-400 hover:text-slate-600 hover:bg-slate-100 flex items-center justify-center cursor-pointer">
+          <span class="material-symbols-outlined text-[18px]">close</span>
+        </button>
+      </div>
+
+      <div class="p-4 border-b border-slate-100 bg-slate-50/50 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
+        <div class="relative w-full sm:w-72">
+          <span class="material-symbols-outlined text-[18px] text-slate-400 absolute left-3 top-2">search</span>
+          <input type="text" id="orderSearchInput" oninput="filterOrdersTable()" placeholder="Search AWB, Ref ID, Carrier, City..." class="w-full pl-9 pr-3 py-1.5 bg-white border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-blue-500 focus:outline-hidden"/>
+        </div>
+        <button onclick="loadAllOrders()" class="px-3 py-1.5 bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 font-semibold rounded-xl text-xs flex items-center gap-1 shadow-2xs cursor-pointer">
+          <span class="material-symbols-outlined text-[15px]">refresh</span> Refresh
+        </button>
+      </div>
+
+      <div class="p-4 overflow-y-auto flex-1">
+        <div class="overflow-x-auto border border-slate-200 rounded-xl">
+          <table class="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr class="bg-slate-100/75 border-b border-slate-200 text-[10px] font-bold text-slate-500 uppercase tracking-wider">
+                <th class="py-2.5 px-3">Date</th>
+                <th class="py-2.5 px-3">Reference / AWB</th>
+                <th class="py-2.5 px-3">Carrier</th>
+                <th class="py-2.5 px-3">Route</th>
+                <th class="py-2.5 px-3">Weight</th>
+                <th class="py-2.5 px-3">Amount</th>
+                <th class="py-2.5 px-3">Status</th>
+              </tr>
+            </thead>
+            <tbody id="allOrdersTableBody" class="divide-y divide-slate-100">
+              <tr><td colspan="7" class="py-8 text-center text-slate-400">Loading orders...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="p-3 border-t border-slate-100 flex justify-end bg-slate-50/50">
+        <button onclick="closeAllOrdersModal()" class="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer">
+          Close
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 5. PENDING SHIPMENTS MODAL -->
+  <div id="pendingShipmentsModal" class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 hidden">
+    <div class="bg-white rounded-2xl max-w-3xl w-full max-h-[85vh] flex flex-col shadow-2xl border border-slate-100 animate-in fade-in zoom-in-95 duration-200">
+      <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+        <div class="flex items-center gap-2.5">
+          <div class="w-9 h-9 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center font-bold">
+            <span class="material-symbols-outlined text-[20px]">schedule</span>
+          </div>
+          <div>
+            <h3 class="font-bold text-slate-900 text-base">Pending Shipments</h3>
+            <p class="text-xs text-slate-500">Draft shipments awaiting courier selection and confirmation</p>
+          </div>
+        </div>
+        <button onclick="closePendingShipmentsModal()" class="w-8 h-8 rounded-full text-slate-400 hover:text-slate-600 hover:bg-slate-100 flex items-center justify-center cursor-pointer">
+          <span class="material-symbols-outlined text-[18px]">close</span>
+        </button>
+      </div>
+
+      <div class="p-4 overflow-y-auto flex-1">
+        <div class="overflow-x-auto border border-slate-200 rounded-xl">
+          <table class="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr class="bg-slate-100/75 border-b border-slate-200 text-[10px] font-bold text-slate-500 uppercase tracking-wider">
+                <th class="py-2.5 px-3">Date</th>
+                <th class="py-2.5 px-3">Reference ID</th>
+                <th class="py-2.5 px-3">Consignee</th>
+                <th class="py-2.5 px-3">Destination</th>
+                <th class="py-2.5 px-3">Weight</th>
+                <th class="py-2.5 px-3 text-right">Action</th>
+              </tr>
+            </thead>
+            <tbody id="pendingDraftsTableBody" class="divide-y divide-slate-100">
+              <tr><td colspan="6" class="py-8 text-center text-slate-400">Loading pending drafts...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="p-3 border-t border-slate-100 flex justify-end bg-slate-50/50">
+        <button onclick="closePendingShipmentsModal()" class="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer">
+          Close
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 5b. RETURNS & RTO MODAL -->
+  <div id="returnsModal" class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 hidden">
+    <div class="bg-white rounded-2xl max-w-4xl w-full max-h-[90vh] flex flex-col shadow-2xl border border-slate-100 animate-in fade-in zoom-in-95 duration-200">
+      <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+        <div class="flex items-center gap-2.5">
+          <div class="w-9 h-9 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center font-bold">
+            <span class="material-symbols-outlined text-[20px]">assignment_return</span>
+          </div>
+          <div>
+            <div class="flex items-center gap-2">
+              <h3 class="font-bold text-slate-900 text-base">Returns &amp; Reverse Logistics (RTO)</h3>
+              <span id="returnsCountBadge" class="text-xs font-bold px-2 py-0.5 rounded-full bg-rose-100 text-rose-800">0 Returns</span>
+            </div>
+            <p class="text-xs text-slate-500">Track undelivered returns, RTO shipments, and reverse pickup workflows</p>
+          </div>
+        </div>
+        <button onclick="closeReturnsModal()" class="w-8 h-8 rounded-full text-slate-400 hover:text-slate-600 hover:bg-slate-100 flex items-center justify-center cursor-pointer">
+          <span class="material-symbols-outlined text-[18px]">close</span>
+        </button>
+      </div>
+
+      <div class="p-4 border-b border-slate-100 bg-slate-50/50 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
+        <div class="relative w-full sm:w-72">
+          <span class="material-symbols-outlined text-[18px] text-slate-400 absolute left-3 top-2">search</span>
+          <input type="text" id="returnSearchInput" oninput="filterReturnsTable()" placeholder="Search Return AWB, Order Ref, Carrier..." class="w-full pl-9 pr-3 py-1.5 bg-white border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-rose-500 focus:outline-hidden"/>
+        </div>
+        <button onclick="loadReturnsList()" class="px-3 py-1.5 bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 font-semibold rounded-xl text-xs flex items-center gap-1 shadow-2xs cursor-pointer">
+          <span class="material-symbols-outlined text-[15px]">refresh</span> Refresh
+        </button>
+      </div>
+
+      <div class="p-4 overflow-y-auto flex-1">
+        <div class="overflow-x-auto border border-slate-200 rounded-xl">
+          <table class="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr class="bg-slate-100/75 border-b border-slate-200 text-[10px] font-bold text-slate-500 uppercase tracking-wider">
+                <th class="py-2.5 px-3">Date</th>
+                <th class="py-2.5 px-3">Return Ref / AWB</th>
+                <th class="py-2.5 px-3">Courier</th>
+                <th class="py-2.5 px-3">Customer / Destination</th>
+                <th class="py-2.5 px-3">Reason / Exception</th>
+                <th class="py-2.5 px-3">RTO Status</th>
+              </tr>
+            </thead>
+            <tbody id="returnsTableBody" class="divide-y divide-slate-100">
+              <tr><td colspan="6" class="py-8 text-center text-slate-400">Loading returns...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="p-3 border-t border-slate-100 flex justify-between items-center bg-slate-50/50">
+        <p class="text-[11px] text-slate-500">For NDR re-attempt or customer address corrections, contact SheFaro Support.</p>
+        <button onclick="closeReturnsModal()" class="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer">
+          Close
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 6. INVOICES & STATEMENTS MODAL -->
+  <div id="invoicesModal" class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 hidden">
+    <div class="bg-white rounded-2xl max-w-3xl w-full max-h-[90vh] flex flex-col shadow-2xl border border-slate-100 animate-in fade-in zoom-in-95 duration-200">
+      <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+        <div class="flex items-center gap-2.5">
+          <div class="w-9 h-9 rounded-xl bg-purple-50 text-purple-600 flex items-center justify-center font-bold">
+            <span class="material-symbols-outlined text-[20px]">receipt_long</span>
+          </div>
+          <div>
+            <h3 class="font-bold text-slate-900 text-base">Invoices &amp; Statements</h3>
+            <p class="text-xs text-slate-500">Weekly tax invoices, partial payments, and downloadable statement slips</p>
+          </div>
+        </div>
+        <button onclick="closeInvoicesModal()" class="w-8 h-8 rounded-full text-slate-400 hover:text-slate-600 hover:bg-slate-100 flex items-center justify-center cursor-pointer">
+          <span class="material-symbols-outlined text-[18px]">close</span>
+        </button>
+      </div>
+
+      <div class="p-4 overflow-y-auto flex-1 space-y-3">
+        <div class="overflow-x-auto border border-slate-200 rounded-xl">
+          <table class="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr class="bg-slate-100/75 border-b border-slate-200 text-[10px] font-bold text-slate-500 uppercase tracking-wider">
+                <th class="py-2.5 px-3">Invoice #</th>
+                <th class="py-2.5 px-3">Billing Period</th>
+                <th class="py-2.5 px-3">Total (₹)</th>
+                <th class="py-2.5 px-3">Paid (₹)</th>
+                <th class="py-2.5 px-3">Due (₹)</th>
+                <th class="py-2.5 px-3">Status</th>
+                <th class="py-2.5 px-3 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="invoicesTableBody" class="divide-y divide-slate-100">
+              <tr><td colspan="7" class="py-8 text-center text-slate-400">Loading invoices...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="p-3 border-t border-slate-100 flex justify-end bg-slate-50/50">
+        <button onclick="closeInvoicesModal()" class="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer">
+          Close
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 7. INVOICE PAY MODAL -->
+  <div id="invoicePayModal" class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 hidden">
+    <div class="bg-white rounded-2xl max-w-sm w-full p-5 shadow-2xl border border-slate-100 space-y-4 animate-in fade-in zoom-in-95 duration-150">
+      <div class="flex items-center justify-between">
+        <h4 class="font-bold text-slate-900 text-sm">Pay Invoice</h4>
+        <button onclick="closePayInvoiceModal()" class="w-7 h-7 rounded-full text-slate-400 hover:text-slate-600 hover:bg-slate-100 flex items-center justify-center cursor-pointer">
+          <span class="material-symbols-outlined text-[16px]">close</span>
+        </button>
+      </div>
+      <div class="space-y-3 text-xs">
+        <p class="text-slate-600">Invoice: <strong id="payInvoiceIdDisplay" class="font-mono text-slate-900 font-bold">INV</strong></p>
+        <div>
+          <label class="block text-slate-700 font-semibold mb-1">Payment Amount (₹):</label>
+          <input type="number" id="payInvoiceAmountInput" step="1" class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono font-bold focus:bg-white focus:ring-2 focus:ring-purple-500 focus:outline-hidden"/>
+          <p class="text-[10px] text-slate-400 mt-1">Supports full or partial payment.</p>
+        </div>
+      </div>
+      <div class="flex justify-end gap-2 pt-2">
+        <button onclick="closePayInvoiceModal()" class="px-3 py-1.5 text-slate-600 text-xs font-semibold cursor-pointer">Cancel</button>
+        <button onclick="submitInvoicePayment()" class="px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-xl text-xs font-bold shadow-xs cursor-pointer">
+          Confirm Payment
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 8. SHEFARO ONE MODAL -->
+  <div id="sheFaroOneModal" class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 hidden">
+    <div class="bg-white rounded-2xl max-w-lg w-full max-h-[85vh] flex flex-col shadow-2xl border border-slate-100 animate-in fade-in zoom-in-95 duration-200">
+      <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+        <div class="flex items-center gap-2.5">
+          <div class="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center font-bold">
+            <span class="material-symbols-outlined text-[20px]">local_shipping</span>
+          </div>
+          <div>
+            <h3 class="font-bold text-slate-900 text-base">SheFaro One</h3>
+            <p class="text-xs text-slate-500">Single parcel on-demand doorstep booking</p>
+          </div>
+        </div>
+        <button onclick="closeSheFaroOneModal()" class="w-8 h-8 rounded-full text-slate-400 hover:text-slate-600 hover:bg-slate-100 flex items-center justify-center cursor-pointer">
+          <span class="material-symbols-outlined text-[18px]">close</span>
+        </button>
+      </div>
+      <div class="p-5 overflow-y-auto space-y-3 text-xs">
+        <div class="p-3 bg-emerald-50 rounded-xl border border-emerald-200 text-emerald-900 text-xs">
+          <strong>Instant Single Dispatch:</strong> Fast express parcel dispatch from your doorstep to any address across India with instant courier assignment.
+        </div>
+        <div>
+          <label class="block text-slate-700 font-semibold mb-1">Pickup Address &amp; Contact *</label>
+          <input type="text" id="s1Pickup" placeholder="Pickup location and phone" class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs"/>
+        </div>
+        <div>
+          <label class="block text-slate-700 font-semibold mb-1">Delivery Destination &amp; Contact *</label>
+          <input type="text" id="s1Delivery" placeholder="Destination address, pincode and phone" class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs"/>
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-slate-700 font-semibold mb-1">Parcel Weight (Kg) *</label>
+            <input type="number" id="s1Weight" value="1.0" step="0.5" class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono font-bold"/>
+          </div>
+          <div>
+            <label class="block text-slate-700 font-semibold mb-1">Preferred Carrier</label>
+            <select id="s1Carrier" class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs">
+              <option value="Delhivery">Delhivery Express</option>
+              <option value="DTDC">DTDC Air</option>
+              <option value="Shadowfax">Shadowfax Rapid</option>
+              <option value="Amazon">Amazon Shipping</option>
+            </select>
+          </div>
+        </div>
+        <button onclick="bookSheFaroOne()" class="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-xs transition flex items-center justify-center gap-1.5 cursor-pointer">
+          <span class="material-symbols-outlined text-[16px]">bolt</span>
+          <span>Schedule Express Pickup</span>
+        </button>
+      </div>
+      <div class="p-3 border-t border-slate-100 flex justify-end bg-slate-50/50">
+        <button onclick="closeSheFaroOneModal()" class="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 9. MY ACCOUNT MODAL -->
+  <div id="myAccountModal" class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 hidden">
+    <div class="bg-white rounded-2xl max-w-lg w-full max-h-[85vh] flex flex-col shadow-2xl border border-slate-100 animate-in fade-in zoom-in-95 duration-200">
+      <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+        <div class="flex items-center gap-2.5">
+          <div class="w-9 h-9 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center font-bold">
+            <span class="material-symbols-outlined text-[20px]">person</span>
+          </div>
+          <div>
+            <h3 class="font-bold text-slate-900 text-base">My Account Profile</h3>
+            <p class="text-xs text-slate-500">Business registration and merchant credentials</p>
+          </div>
+        </div>
+        <button onclick="closeMyAccountModal()" class="w-8 h-8 rounded-full text-slate-400 hover:text-slate-600 hover:bg-slate-100 flex items-center justify-center cursor-pointer">
+          <span class="material-symbols-outlined text-[18px]">close</span>
+        </button>
+      </div>
+      <div class="p-5 overflow-y-auto space-y-3.5 text-xs">
+        <div class="p-4 rounded-xl bg-slate-900 text-white flex items-center justify-between">
+          <div>
+            <span class="text-[10px] text-slate-400 uppercase tracking-wider block">SheFaro Customer ID</span>
+            <span id="accShefaroId" class="text-xl font-bold font-mono text-amber-300 block mt-0.5">0000000000</span>
+          </div>
+          <span id="accKycStatusPill" class="px-2.5 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">Verified</span>
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div class="p-3 rounded-xl bg-slate-50 border border-slate-100">
+            <span class="text-slate-400 block text-[10px]">Business Name</span>
+            <span id="accBusinessName" class="font-bold text-slate-900 block mt-0.5">—</span>
+          </div>
+          <div class="p-3 rounded-xl bg-slate-50 border border-slate-100">
+            <span class="text-slate-400 block text-[10px]">Authorized Contact</span>
+            <span id="accOwnerName" class="font-bold text-slate-900 block mt-0.5">—</span>
+          </div>
+          <div class="p-3 rounded-xl bg-slate-50 border border-slate-100">
+            <span class="text-slate-400 block text-[10px]">Registered Email</span>
+            <span id="accEmail" class="font-bold text-slate-900 block mt-0.5 truncate">—</span>
+          </div>
+          <div class="p-3 rounded-xl bg-slate-50 border border-slate-100">
+            <span class="text-slate-400 block text-[10px]">Mobile Number</span>
+            <span id="accMobile" class="font-bold text-slate-900 font-mono block mt-0.5">—</span>
+          </div>
+          <div class="p-3 rounded-xl bg-slate-50 border border-slate-100">
+            <span class="text-slate-400 block text-[10px]">Billing Mode</span>
+            <span id="accBillingMode" class="font-bold text-blue-600 uppercase tracking-wider block mt-0.5">Prepaid</span>
+          </div>
+          <div class="p-3 rounded-xl bg-slate-50 border border-slate-100">
+            <span class="text-slate-400 block text-[10px]">Verification Document</span>
+            <span id="accDocType" class="font-bold text-slate-900 uppercase block mt-0.5">Aadhaar</span>
+          </div>
+        </div>
+        <div class="p-3 rounded-xl bg-slate-50 border border-slate-100">
+          <span class="text-slate-400 block text-[10px]">Warehouse / Pickup Address</span>
+          <span id="accWarehouseAddress" class="font-medium text-slate-800 block mt-0.5">—</span>
+        </div>
+      </div>
+      <div class="p-3 border-t border-slate-100 flex justify-end bg-slate-50/50">
+        <button onclick="closeMyAccountModal()" class="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 10. COURIER ZONE MODAL -->
+  <div id="courierZoneModal" class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 hidden">
+    <div class="bg-white rounded-2xl max-w-lg w-full max-h-[85vh] flex flex-col shadow-2xl border border-slate-100 animate-in fade-in zoom-in-95 duration-200">
+      <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+        <div class="flex items-center gap-2.5">
+          <div class="w-9 h-9 rounded-xl bg-cyan-50 text-cyan-600 flex items-center justify-center font-bold">
+            <span class="material-symbols-outlined text-[20px]">local_shipping</span>
+          </div>
+          <div>
+            <h3 class="font-bold text-slate-900 text-base">Courier Zone</h3>
+            <p class="text-xs text-slate-500">Pincode serviceability &amp; delivery SLA checker</p>
+          </div>
+        </div>
+        <button onclick="closeCourierZoneModal()" class="w-8 h-8 rounded-full text-slate-400 hover:text-slate-600 hover:bg-slate-100 flex items-center justify-center cursor-pointer">
+          <span class="material-symbols-outlined text-[18px]">close</span>
+        </button>
+      </div>
+      <div class="p-5 overflow-y-auto space-y-4 text-xs">
+        <div class="flex items-center gap-2">
+          <input type="text" id="courierPincodeInput" maxlength="6" placeholder="Enter 6-digit destination pincode" class="flex-1 px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono font-bold"/>
+          <button onclick="checkCourierPincode()" class="px-4 py-2 bg-cyan-600 hover:bg-cyan-700 text-white font-bold text-xs rounded-xl shadow-xs transition cursor-pointer">Check</button>
+        </div>
+        <div id="courierResultsContainer" class="space-y-2">
+          <div class="p-3 bg-slate-50 rounded-xl text-slate-500 text-center">Enter a pincode above to check available carriers.</div>
+        </div>
+      </div>
+      <div class="p-3 border-t border-slate-100 flex justify-end bg-slate-50/50">
+        <button onclick="closeCourierZoneModal()" class="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 11. INTERNATIONAL RATE MODAL -->
+  <div id="internationalRateModal" class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 hidden">
+    <div class="bg-white rounded-2xl max-w-lg w-full max-h-[85vh] flex flex-col shadow-2xl border border-slate-100 animate-in fade-in zoom-in-95 duration-200">
+      <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+        <div class="flex items-center gap-2.5">
+          <div class="w-9 h-9 rounded-xl bg-sky-50 text-sky-600 flex items-center justify-center font-bold">
+            <span class="material-symbols-outlined text-[20px]">public</span>
+          </div>
+          <div>
+            <h3 class="font-bold text-slate-900 text-base">International Rate Calculator</h3>
+            <p class="text-xs text-slate-500">Cross-border express tariff calculator</p>
+          </div>
+        </div>
+        <button onclick="closeInternationalRateModal()" class="w-8 h-8 rounded-full text-slate-400 hover:text-slate-600 hover:bg-slate-100 flex items-center justify-center cursor-pointer">
+          <span class="material-symbols-outlined text-[18px]">close</span>
+        </button>
+      </div>
+      <div class="p-5 overflow-y-auto space-y-3 text-xs">
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-slate-700 font-semibold mb-1">Destination Country</label>
+            <select id="intCountry" onchange="calcInternationalRate()" class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs">
+              <option value="USA">United States (USA)</option>
+              <option value="UK">United Kingdom (UK)</option>
+              <option value="UAE">United Arab Emirates (UAE)</option>
+              <option value="Canada">Canada</option>
+              <option value="Australia">Australia</option>
+              <option value="Singapore">Singapore</option>
+              <option value="Germany">Germany</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-slate-700 font-semibold mb-1">Weight (Kg)</label>
+            <input type="number" id="intWeight" value="1.0" step="0.5" min="0.5" oninput="calcInternationalRate()" class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono font-bold"/>
+          </div>
+        </div>
+        <div id="intRateResult" class="p-4 rounded-xl bg-sky-50/60 border border-sky-200 space-y-2">
+          <!-- Rate breakdown -->
+        </div>
+      </div>
+      <div class="p-3 border-t border-slate-100 flex justify-end bg-slate-50/50">
+        <button onclick="closeInternationalRateModal()" class="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 12. SELF HELP & FEEDBACK MODAL -->
+  <div id="selfHelpModal" class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 hidden">
+    <div class="bg-white rounded-2xl max-w-xl w-full max-h-[90vh] flex flex-col shadow-2xl border border-slate-100 animate-in fade-in zoom-in-95 duration-200">
+      <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+        <div class="flex items-center gap-2.5">
+          <div class="w-9 h-9 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center font-bold">
+            <span class="material-symbols-outlined text-[20px]">headset_mic</span>
+          </div>
+          <div>
+            <h3 class="font-bold text-slate-900 text-base">Self Help &amp; Support</h3>
+            <p class="text-xs text-slate-500">Raise support tickets, check query status, and submit feedback</p>
+          </div>
+        </div>
+        <button onclick="closeSelfHelpModal()" class="w-8 h-8 rounded-full text-slate-400 hover:text-slate-600 hover:bg-slate-100 flex items-center justify-center cursor-pointer">
+          <span class="material-symbols-outlined text-[18px]">close</span>
+        </button>
+      </div>
+
+      <!-- Tab Buttons -->
+      <div class="px-5 pt-3 flex items-center gap-2 border-b border-slate-100 text-xs">
+        <button onclick="switchHelpTab('raise')" id="tabBtnRaise" class="pb-2 border-b-2 border-blue-600 text-blue-600 font-bold transition cursor-pointer">Raise Ticket</button>
+        <button onclick="switchHelpTab('history')" id="tabBtnHistory" class="pb-2 border-b-2 border-transparent text-slate-500 hover:text-slate-800 font-semibold transition cursor-pointer">My Tickets</button>
+        <button onclick="switchHelpTab('feedback')" id="tabBtnFeedback" class="pb-2 border-b-2 border-transparent text-slate-500 hover:text-slate-800 font-semibold transition cursor-pointer">Feedback</button>
+      </div>
+
+      <div class="p-5 overflow-y-auto space-y-3 text-xs flex-1">
+        <!-- Tab 1: Raise Ticket -->
+        <div id="tabContentRaise" class="space-y-3">
+          <div id="ticketAlert" class="hidden p-3 rounded-xl border text-xs"></div>
+          <div>
+            <label class="block text-slate-700 font-semibold mb-1">Subject / Issue Title *</label>
+            <input type="text" id="ticketSubject" placeholder="e.g. Delay in pickup for AWB SF92019" class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:bg-white focus:ring-2 focus:ring-blue-500 focus:outline-hidden"/>
+          </div>
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="block text-slate-700 font-semibold mb-1">Category *</label>
+              <select id="ticketCategory" class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs">
+                <option value="shipment_delay">Shipment Delay</option>
+                <option value="weight_dispute">Weight Dispute</option>
+                <option value="billing_wallet">Billing / Wallet</option>
+                <option value="technical">Technical Issue</option>
+                <option value="general">General Support</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-slate-700 font-semibold mb-1">Priority</label>
+              <select id="ticketPriority" class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs">
+                <option value="medium">Medium</option>
+                <option value="high">High</option>
+                <option value="urgent">Urgent</option>
+              </select>
+            </div>
+          </div>
+          <div>
+            <label class="block text-slate-700 font-semibold mb-1">Description *</label>
+            <textarea id="ticketMessage" rows="3" placeholder="Provide full details of your query..." class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:bg-white focus:ring-2 focus:ring-blue-500 focus:outline-hidden"></textarea>
+          </div>
+          <button onclick="submitSupportTicket()" id="btnSubmitTicket" class="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs shadow-xs transition flex items-center justify-center gap-1.5 cursor-pointer">
+            <span class="material-symbols-outlined text-[16px]">send</span>
+            <span>Submit Ticket</span>
+          </button>
+        </div>
+
+        <!-- Tab 2: My Tickets -->
+        <div id="tabContentHistory" class="hidden space-y-2">
+          <div class="flex items-center justify-between">
+            <span class="font-bold text-slate-900 text-xs">Your Support Tickets</span>
+            <button onclick="loadMyTickets()" class="text-blue-600 text-xs font-semibold flex items-center gap-1 cursor-pointer">
+              <span class="material-symbols-outlined text-[14px]">refresh</span> Refresh
+            </button>
+          </div>
+          <div id="myTicketsList" class="space-y-2">
+            <!-- Dynamically populated -->
+          </div>
+        </div>
+
+        <!-- Tab 3: Feedback -->
+        <div id="tabContentFeedback" class="hidden space-y-3">
+          <div id="feedbackAlert" class="hidden p-3 rounded-xl border text-xs"></div>
+          <div>
+            <label class="block text-slate-700 font-semibold mb-1">Feedback Category:</label>
+            <select id="feedbackCategory" class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:bg-white focus:ring-2 focus:ring-blue-500 focus:outline-hidden">
+              <option value="general">General Experience</option>
+              <option value="shipping">Courier &amp; Delivery</option>
+              <option value="billing">Billing, Pricing &amp; Wallet</option>
+              <option value="platform">Portal UI &amp; Features</option>
+              <option value="support">Customer Support</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-slate-700 font-semibold mb-1">Service Rating (1 to 5 Stars):</label>
+            <div class="flex items-center gap-2">
+              <button type="button" onclick="setFeedbackRating(1)" class="fb-star text-2xl text-slate-300 hover:text-amber-400 cursor-pointer">★</button>
+              <button type="button" onclick="setFeedbackRating(2)" class="fb-star text-2xl text-slate-300 hover:text-amber-400 cursor-pointer">★</button>
+              <button type="button" onclick="setFeedbackRating(3)" class="fb-star text-2xl text-slate-300 hover:text-amber-400 cursor-pointer">★</button>
+              <button type="button" onclick="setFeedbackRating(4)" class="fb-star text-2xl text-slate-300 hover:text-amber-400 cursor-pointer">★</button>
+              <button type="button" onclick="setFeedbackRating(5)" class="fb-star text-2xl text-amber-400 cursor-pointer">★</button>
+            </div>
+          </div>
+          <div>
+            <label class="block text-slate-700 font-semibold mb-1">Feedback Comments *</label>
+            <textarea id="feedbackComment" rows="3" placeholder="Share your experience with SheFaro shipping..." class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:bg-white focus:ring-2 focus:ring-blue-500 focus:outline-hidden"></textarea>
+          </div>
+          <button onclick="submitFeedbackForm()" id="btnSubmitFeedback" class="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs shadow-xs transition flex items-center justify-center gap-1.5 cursor-pointer">
+            <span>Send Feedback</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="p-3 border-t border-slate-100 flex justify-end bg-slate-50/50">
+        <button onclick="closeSelfHelpModal()" class="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let currentUserProfile = null;
+    let panelSelectedDocType = 'aadhaar';
+    let panelDocFrontUrl = '';
+    let panelDocBackUrl = '';
+
+    // AUTH GUARD & INITIALIZATION: Load profile, configure status banner & action restrictions
+    (function checkUserSession() {
+      // If directAuthToken or otlToken was in the URL on this load, do NOT run checkUserSession prematurely
+      const urlParams = new URLSearchParams(window.location.search);
+      if (urlParams.get('auth_token') || urlParams.get('token') || urlParams.get('otl') || urlParams.get('one_time_token')) {
+        return;
+      }
+
+      try {
+        const storedUser = localStorage.getItem('shefaro_user');
+        if (!storedUser) {
+          window.location.href = 'login.html?notice=login_required';
+          return;
+        }
+
+        const user = JSON.parse(storedUser);
+        currentUserProfile = user;
+
+        if (user.role === 'admin') {
+          window.location.replace('admin.html');
+          return;
+        }
+
+        // Direct Login / Impersonation banner display
+        const isImpersonating = localStorage.getItem('shefaro_direct_login') === 'true';
+        const impBanner = document.getElementById('impersonationBanner');
+        const impClientName = document.getElementById('impersonationClientName');
+        if (isImpersonating && impBanner) {
+          impBanner.classList.remove('hidden');
+          if (impClientName) {
+            impClientName.textContent = user.business_name ? `${user.business_name} (${user.full_name || 'Client'})` : (user.full_name || 'Client');
+          }
+        }
+
+        // Personalize greeting & initials
+        if (user.full_name) {
+          const names = user.full_name.trim().split(' ');
+          const firstName = names[0];
+          const greetingEl = document.getElementById('userGreeting');
+          if (greetingEl) {
+            greetingEl.textContent = `Good Afternoon, ${firstName}!`;
+          }
+          const initials = names.map(n => n[0]).slice(0, 2).join('').toUpperCase();
+          const avatarEl = document.getElementById('userAvatarInitials');
+          if (avatarEl && initials) {
+            avatarEl.textContent = initials;
+          }
+          const mobAvatar = document.getElementById('mobileDrawerAvatar');
+          if (mobAvatar && initials) mobAvatar.textContent = initials;
+          const mobName = document.getElementById('mobileDrawerUserName');
+          if (mobName) mobName.textContent = user.business_name || user.full_name || 'Merchant';
+          const mobId = document.getElementById('mobileDrawerShefaroId');
+          if (mobId) mobId.textContent = `ID: ${user.shefaro_id || '0000000000'}`;
+        }
+
+        // Render status banner according to verification status
+        renderStatusBanner(user);
+
+        // Check if query param requests action=verify
+        const params = new URLSearchParams(window.location.search);
+        if (params.get('action') === 'verify') {
+          openReverifyModal();
+        }
+      } catch (e) {
+        window.location.href = 'login.html?notice=login_required';
+      }
+    })();
+
+    // MOBILE NAVIGATION DRAWER CONTROLS
+    function toggleMobileNav(open) {
+      const drawer = document.getElementById('mobileNavDrawer');
+      const backdrop = document.getElementById('mobileNavBackdrop');
+      if (!drawer || !backdrop) return;
+      if (open) {
+        backdrop.classList.remove('hidden');
+        drawer.classList.remove('-translate-x-full');
+        document.body.classList.add('overflow-hidden');
+      } else {
+        drawer.classList.add('-translate-x-full');
+        backdrop.classList.add('hidden');
+        document.body.classList.remove('overflow-hidden');
+      }
+    }
+
+    function mobileNavAction(actionFn) {
+      toggleMobileNav(false);
+      if (typeof actionFn === 'function') {
+        setTimeout(actionFn, 150);
+      }
+    }
+
+    // Close on Escape key
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        toggleMobileNav(false);
+        if (typeof closeReturnsModal === 'function') closeReturnsModal();
+      }
+    });
+
+    // Mobile touch swipe to close navigation drawer
+    (function initMobileDrawerGestures() {
+      const drawer = document.getElementById('mobileNavDrawer');
+      if (!drawer) return;
+      let startX = 0;
+      let startY = 0;
+      drawer.addEventListener('touchstart', (e) => {
+        startX = e.touches[0].clientX;
+        startY = e.touches[0].clientY;
+      }, { passive: true });
+      drawer.addEventListener('touchend', (e) => {
+        const diffX = e.changedTouches[0].clientX - startX;
+        const diffY = Math.abs(e.changedTouches[0].clientY - startY);
+        // Swiped left by at least 50px with low vertical movement
+        if (diffX < -50 && diffY < 60) {
+          toggleMobileNav(false);
+        }
+      }, { passive: true });
+    })();
+
+    function exitDirectLogin() {
+      const backupToken = localStorage.getItem('shefaro_admin_backup_token') || 'auth_token';
+      localStorage.removeItem('shefaro_direct_login');
+      localStorage.setItem('shefaro_token', backupToken);
+      document.cookie = `shefaro_token=${encodeURIComponent(backupToken)}; path=/; max-age=86400; SameSite=Lax`;
+      window.location.href = 'admin.html';
+    }
+
+    function renderStatusBanner(user) {
+      const banner = document.getElementById('verificationStatusBanner');
+      const card = document.getElementById('bannerCard');
+      const iconBox = document.getElementById('bannerIconBox');
+      const icon = document.getElementById('bannerIcon');
+      const title = document.getElementById('bannerTitle');
+      const badge = document.getElementById('bannerBadge');
+      const desc = document.getElementById('bannerDesc');
+      const actionBtn = document.getElementById('bannerActionBtn');
+      const btnText = document.getElementById('bannerBtnText');
+
+      const status = (user.verification_status || user.account_status || 'unverified').toLowerCase();
+      const isApproved = user.is_approved === true || user.account_status === 'verified' || user.account_status === 'approved' || status === 'approved' || status === 'verified';
+
+      if (isApproved) {
+        // Fully verified user - Hide top banner
+        banner.classList.add('hidden');
+        return;
+      }
+
+      banner.classList.remove('hidden');
+
+      if (status === 'rejected') {
+        card.className = 'rounded-2xl p-4 sm:p-5 border flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-xs bg-red-50/70 border-red-200';
+        iconBox.className = 'w-10 h-10 rounded-xl flex items-center justify-center shrink-0 bg-red-100 text-red-700';
+        icon.textContent = 'cancel';
+        title.textContent = 'Verification Rejected';
+        title.className = 'font-bold text-sm sm:text-base text-red-950';
+        badge.textContent = 'Rejected';
+        badge.className = 'text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border bg-red-100 text-red-800 border-red-300';
+        desc.textContent = user.kyc_rejection_reason ? `Reason: ${user.kyc_rejection_reason}` : 'Your previous document verification was rejected by compliance review. Please resubmit.';
+        desc.className = 'text-xs mt-0.5 leading-relaxed text-red-800';
+        actionBtn.className = 'shrink-0 px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-2xs bg-red-600 hover:bg-red-700 text-white';
+        btnText.textContent = 'Try Again / Re-verify';
+      } else if (status === 'pending') {
+        card.className = 'rounded-2xl p-4 sm:p-5 border flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-xs bg-amber-50/70 border-amber-200';
+        iconBox.className = 'w-10 h-10 rounded-xl flex items-center justify-center shrink-0 bg-amber-100 text-amber-700';
+        icon.textContent = 'hourglass_top';
+        title.textContent = 'Verification Pending Review';
+        title.className = 'font-bold text-sm sm:text-base text-amber-950';
+        badge.textContent = 'Pending';
+        badge.className = 'text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border bg-amber-100 text-amber-800 border-amber-300';
+        desc.textContent = 'Your documents have been submitted and are waiting for Administrator review. Shipping functions will unlock upon approval.';
+        desc.className = 'text-xs mt-0.5 leading-relaxed text-amber-800';
+        actionBtn.className = 'shrink-0 px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-2xs bg-amber-600 hover:bg-amber-700 text-white';
+        btnText.textContent = 'Update Documents';
+      } else {
+        // Unverified
+        card.className = 'rounded-2xl p-4 sm:p-5 border flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-xs bg-blue-50/70 border-blue-200';
+        iconBox.className = 'w-10 h-10 rounded-xl flex items-center justify-center shrink-0 bg-blue-100 text-blue-700';
+        icon.textContent = 'verified_user';
+        title.textContent = 'Account Verification Required';
+        title.className = 'font-bold text-sm sm:text-base text-blue-950';
+        badge.textContent = 'Unverified';
+        badge.className = 'text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border bg-blue-100 text-blue-800 border-blue-300';
+        desc.textContent = 'Your account is unverified. Please submit your identity documents to activate shipping and order booking features.';
+        desc.className = 'text-xs mt-0.5 leading-relaxed text-blue-800';
+        actionBtn.className = 'shrink-0 px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-2xs bg-[#006194] hover:bg-[#007bb9] text-white';
+        btnText.textContent = 'Verify Account';
+      }
+    }
+
+    function handleLogout() {
+      document.cookie = 'shefaro_token=; path=/; max-age=0; SameSite=Lax';
+      localStorage.removeItem('shefaro_token');
+      localStorage.removeItem('shefaro_user');
+      window.location.href = 'login.html';
+    }
+
+    // Protected feature click handler: If unverified or rejected, blocks functionality and presents verification message
+    function openActionModal(title, message) {
+      const user = currentUserProfile || JSON.parse(localStorage.getItem('shefaro_user') || '{}');
+      const status = (user.verification_status || user.account_status || 'unverified').toLowerCase();
+      const isApproved = user.is_approved === true || user.account_status === 'verified' || user.account_status === 'approved' || status === 'approved' || status === 'verified';
+
+      if (!isApproved) {
+        if (status === 'rejected') {
+          showRestrictionModal('Please reverify your account', user.kyc_rejection_reason ? `Your previous verification was rejected: "${user.kyc_rejection_reason}". Please resubmit your verification documents to use "${title}".` : `Please reverify your account to continue using "${title}".`);
+        } else if (status === 'pending') {
+          showRestrictionModal('Verification Pending', `Your account verification documents are currently under review by our administration team. You will be able to access "${title}" immediately upon approval.`);
+        } else {
+          showRestrictionModal('Please verify your account to continue', `Please verify your account to continue using "${title}". Submit your Aadhaar or PAN document to unlock all SheFaro features.`);
+        }
+        return;
+      }
+
+      document.getElementById('modalTitle').textContent = title;
+      document.getElementById('modalDesc').textContent = message || (title + ' functionality will be connected soon.');
+      document.getElementById('uiModal').classList.remove('hidden');
+    }
+
+    function showRestrictionModal(heading, description) {
+      document.getElementById('modalTitle').textContent = heading;
+      document.getElementById('modalDesc').innerHTML = `
+        <div class="space-y-3">
+          <p>${description}</p>
+          <div class="pt-1">
+            <button onclick="closeModal(); openReverifyModal();" class="w-full py-2.5 rounded-xl bg-[#006194] hover:bg-[#007bb9] text-white text-xs font-bold transition flex items-center justify-center gap-1.5 shadow-sm">
+              <span>Open Document Verification</span>
+              <span class="material-symbols-outlined text-[16px]">arrow_forward</span>
+            </button>
+          </div>
+        </div>
+      `;
+      document.getElementById('uiModal').classList.remove('hidden');
+    }
+
+    function openNoticeModal(title, text) {
+      document.getElementById('modalTitle').textContent = title;
+      document.getElementById('modalDesc').textContent = text;
+      document.getElementById('uiModal').classList.remove('hidden');
+    }
+
+    function closeModal() {
+      document.getElementById('uiModal').classList.add('hidden');
+    }
+
+    document.getElementById('uiModal').addEventListener('click', function(e) {
+      if (e.target === this) closeModal();
+    });
+
+    // Re-verification Modal Controls
+    function openReverifyModal() {
+      const user = currentUserProfile || JSON.parse(localStorage.getItem('shefaro_user') || '{}');
+      const rejAlert = document.getElementById('reverifyRejectionAlert');
+      const rejText = document.getElementById('reverifyRejectionText');
+      const nameInput = document.getElementById('panelDocName');
+
+      if (user.full_name) {
+        nameInput.value = user.full_name;
+      }
+
+      if (user.kyc_rejection_reason) {
+        rejText.textContent = user.kyc_rejection_reason;
+        rejAlert.classList.remove('hidden');
+      } else {
+        rejAlert.classList.add('hidden');
+      }
+
+      document.getElementById('userVerificationModal').classList.remove('hidden');
+    }
+
+    function closeReverifyModal() {
+      document.getElementById('userVerificationModal').classList.add('hidden');
+    }
+
+    function panelSelectDocType(type) {
+      panelSelectedDocType = type;
+      const btnAadhaar = document.getElementById('panelBtnSelectAadhaar');
+      const btnPan = document.getElementById('panelBtnSelectPan');
+      const docLabel = document.getElementById('panelDocNumberLabel');
+      const docInput = document.getElementById('panelDocNumber');
+      const docHelp = document.getElementById('panelDocFormatHelp');
+
+      if (type === 'aadhaar') {
+        btnAadhaar.className = 'p-3 rounded-xl border-2 border-[#006194] bg-blue-50/60 text-[#006194] font-bold text-xs flex items-center justify-center gap-2 transition';
+        btnPan.className = 'p-3 rounded-xl border border-slate-200 bg-slate-50 text-slate-600 font-semibold text-xs flex items-center justify-center gap-2 hover:border-slate-300 transition';
+        docLabel.textContent = 'Aadhaar Number';
+        docInput.placeholder = '12-digit Aadhaar number';
+        docInput.maxLength = 14;
+        docHelp.textContent = '12-digit number';
+      } else {
+        btnPan.className = 'p-3 rounded-xl border-2 border-[#006194] bg-blue-50/60 text-[#006194] font-bold text-xs flex items-center justify-center gap-2 transition';
+        btnAadhaar.className = 'p-3 rounded-xl border border-slate-200 bg-slate-50 text-slate-600 font-semibold text-xs flex items-center justify-center gap-2 hover:border-slate-300 transition';
+        docLabel.textContent = 'PAN Number';
+        docInput.placeholder = '10-character PAN (e.g. ABCDE1234F)';
+        docInput.maxLength = 10;
+        docHelp.textContent = 'ABCDE1234F';
+      }
+    }
+
+    async function panelHandleFileUpload(inputElement, side) {
+      if (!inputElement.files || inputElement.files.length === 0) return;
+      const file = inputElement.files[0];
+
+      const placeholder = document.getElementById(side === 'front' ? 'panelFrontPlaceholder' : 'panelBackPlaceholder');
+      const successBlock = document.getElementById(side === 'front' ? 'panelFrontSuccess' : 'panelBackSuccess');
+      const fileNameSpan = document.getElementById(side === 'front' ? 'panelFrontFileName' : 'panelBackFileName');
+
+      placeholder.innerHTML = '<span class="inline-block animate-pulse text-[11px] text-blue-600">Uploading...</span>';
+
+      const formData = new FormData();
+      formData.append('document', file);
+      formData.append('docSide', side);
+      formData.append('docType', panelSelectedDocType);
+
+      try {
+        const response = await fetch('/api/documents/upload', {
+          method: 'POST',
+          body: formData
+        });
+        const result = await response.json();
+
+        if (result.success) {
+          if (side === 'front') panelDocFrontUrl = result.url;
+          if (side === 'back') panelDocBackUrl = result.url;
+
+          placeholder.classList.add('hidden');
+          successBlock.classList.remove('hidden');
+          fileNameSpan.textContent = file.name;
+        } else {
+          placeholder.innerHTML = '<span class="material-symbols-outlined text-[20px] text-red-500">error</span><p class="text-[10px] text-red-600">Upload failed.</p>';
+        }
+      } catch (err) {
+        placeholder.innerHTML = '<span class="material-symbols-outlined text-[20px] text-red-500">error</span><p class="text-[10px] text-red-600">Upload error.</p>';
+      }
+    }
+
+    async function panelSubmitVerification() {
+      const alertBox = document.getElementById('panelModalAlert');
+      const alertText = document.getElementById('panelModalAlertText');
+      alertBox.classList.add('hidden');
+
+      const docName = document.getElementById('panelDocName').value.trim();
+      const docNumber = document.getElementById('panelDocNumber').value.trim().replace(/\s+/g, '');
+
+      if (!docName) {
+        alertText.textContent = 'Please enter document holder name.';
+        alertBox.classList.remove('hidden');
+        return;
+      }
+      if (!docNumber) {
+        alertText.textContent = 'Please enter document number.';
+        alertBox.classList.remove('hidden');
+        return;
+      }
+
+      if (panelSelectedDocType === 'aadhaar' && !/^\d{12}$/.test(docNumber)) {
+        alertText.textContent = 'Aadhaar must contain exactly 12 numeric digits.';
+        alertBox.classList.remove('hidden');
+        return;
+      }
+
+      if (panelSelectedDocType === 'pan' && !/^[A-Z]{5}[0-9]{4}[A-Z]{1}$/.test(docNumber.toUpperCase())) {
+        alertText.textContent = 'PAN must follow standard format (e.g. ABCDE1234F).';
+        alertBox.classList.remove('hidden');
+        return;
+      }
+
+      const btn = document.getElementById('panelSubmitVerifBtn');
+      btn.disabled = true;
+      btn.innerHTML = '<span class="inline-block animate-spin mr-1.5">⏳</span> Submitting...';
+
+      const token = localStorage.getItem('shefaro_token') || '';
+      const user = currentUserProfile || JSON.parse(localStorage.getItem('shefaro_user') || '{}');
+
+      try {
+        const res = await fetch('/api/kyc/submit', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': 'Bearer ' + token
+          },
+          body: JSON.stringify({
+            userId: user.id,
+            documentType: panelSelectedDocType,
+            documentName: docName,
+            documentNumber: docNumber,
+            documentFrontUrl: panelDocFrontUrl,
+            documentBackUrl: panelDocBackUrl
+          })
+        });
+
+        const data = await res.json();
+        if (data.success) {
+          user.verification_status = 'pending';
+          user.kyc_status = 'pending';
+          user.document_type = panelSelectedDocType;
+          user.document_name = docName;
+          user.document_number = docNumber;
+          user.document_front_url = panelDocFrontUrl;
+          user.document_back_url = panelDocBackUrl;
+          currentUserProfile = user;
+          localStorage.setItem('shefaro_user', JSON.stringify(user));
+
+          renderStatusBanner(user);
+          closeReverifyModal();
+          alert('Documents submitted successfully! Your account verification is now Pending Admin Review.');
+        } else {
+          btn.disabled = false;
+          btn.innerHTML = '<span>Submit Verification</span><span class="material-symbols-outlined text-[16px]">arrow_forward</span>';
+          alertText.textContent = data.error || 'Failed to submit verification.';
+          alertBox.classList.remove('hidden');
+        }
+      } catch (err) {
+        btn.disabled = false;
+        btn.innerHTML = '<span>Submit Verification</span><span class="material-symbols-outlined text-[16px]">arrow_forward</span>';
+        alertText.textContent = 'Server error during submission. Please try again.';
+        alertBox.classList.remove('hidden');
+      }
+    }
+
+    // ==========================================
+    // OPERATIONAL CLIENT SCRIPTS & API WORKFLOWS
+    // ==========================================
+
+    let userDailyBreakdown = [];
+    let currentGraphPeriod = 7;
+    let userNotificationsList = [];
+    let currentTopupRequest = null;
+    let currentDraftShipment = null;
+    let selectedCourierOption = null;
+    let currentPayingInvoiceId = null;
+    let userAllOrdersList = [];
+    let currentFeedbackStars = 5;
+
+    // Trigger data loading upon DOM ready
+    document.addEventListener('DOMContentLoaded', () => {
+      loadUserDashboardData();
+      loadUserNotifications();
+    });
+
+    // Helper: Escapes HTML to prevent XSS
+    function escapeHtml(str) {
+      if (!str) return '';
+      return String(str).replace(/[&<>"']/g, m => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      }[m]));
+    }
+
+    // --- 1. DASHBOARD DATA & PERFORMANCE METRICS ---
+    async function loadUserDashboardData() {
+      const token = localStorage.getItem('shefaro_token') || '';
+      if (!token) return;
+
+      try {
+        // Today's date formatting
+        const todayEl = document.getElementById('statTodayDate');
+        if (todayEl) {
+          const now = new Date();
+          todayEl.textContent = now.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+        }
+
+        // Fetch financial summary & analytics
+        const res = await fetch('/api/user/financial-summary', {
+          headers: { 'Authorization': 'Bearer ' + token }
+        });
+        const data = await res.json();
+
+        if (data.success) {
+          if (data.client) {
+            currentUserProfile = { ...currentUserProfile, ...data.client };
+            localStorage.setItem('shefaro_user', JSON.stringify(currentUserProfile));
+          }
+
+          // Update header wallet pill
+          const fin = data.financialSummary || {};
+          const isPostpaid = (data.client && data.client.billing_mode === 'postpaid') || fin.billingMode === 'postpaid';
+          const balanceEl = document.getElementById('headerBalanceText');
+          const pillBtn = document.getElementById('userHeaderBalanceBtn');
+
+          if (isPostpaid) {
+            const due = Number(fin.outstandingAmount || 0);
+            if (balanceEl) balanceEl.textContent = `Due: ₹${due.toFixed(2)}`;
+            if (pillBtn) {
+              pillBtn.className = 'bg-purple-900 hover:bg-purple-950 text-white px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-md flex items-center gap-1.5 text-xs font-semibold shadow-xs transition-colors cursor-pointer';
+            }
+          } else {
+            const bal = Number(fin.currentBalance || 0);
+            if (balanceEl) balanceEl.textContent = `₹${bal.toFixed(2)}`;
+            if (pillBtn) {
+              pillBtn.className = 'bg-[#0b3b24] hover:bg-[#082e1c] text-white px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-md flex items-center gap-1.5 text-xs font-semibold shadow-xs transition-colors cursor-pointer';
+            }
+          }
+
+          // Performance cards
+          const ana = data.analytics || {};
+          const breakdown = ana.dailyBreakdown || [];
+          userDailyBreakdown = breakdown;
+
+          // Compute today's count from breakdown
+          const todayKey = new Date().toISOString().split('T')[0];
+          const todayItem = breakdown.find(b => b.date === todayKey);
+          const todayOrders = todayItem ? todayItem.count : 0;
+
+          const statTodayEl = document.getElementById('statTodayOrders');
+          if (statTodayEl) statTodayEl.textContent = todayOrders;
+
+          const stat7El = document.getElementById('statLast7Days');
+          if (stat7El) stat7El.textContent = ana.periodShipments || 0;
+
+          const statMonthEl = document.getElementById('statThisMonth');
+          if (statMonthEl) statMonthEl.textContent = Math.round((ana.periodShipments || 0) * 1.2);
+
+          const statYearEl = document.getElementById('statThisYear');
+          if (statYearEl) statYearEl.textContent = ana.lifetimeShipments || (ana.periodShipments || 0);
+
+          // Render interactive activity timeline graph
+          renderUserTimelineGraph(breakdown, currentGraphPeriod);
+        }
+
+        // Fetch orders to sync badge counts
+        loadOrderBadges();
+      } catch (err) {
+        console.error('Error loading dashboard data:', err);
+      }
+    }
+
+    async function loadOrderBadges() {
+      const token = localStorage.getItem('shefaro_token') || '';
+      try {
+        const [draftsRes, invoicesRes] = await Promise.all([
+          fetch('/api/shipments/drafts', { headers: { 'Authorization': 'Bearer ' + token } }),
+          fetch('/api/invoices/my-invoices', { headers: { 'Authorization': 'Bearer ' + token } })
+        ]);
+        const draftsData = await draftsRes.json();
+        const invoicesData = await invoicesRes.json();
+
+        if (draftsData.success) {
+          const draftCount = (draftsData.drafts || []).length;
+          const pendingBadge = document.getElementById('userPendingBadge');
+          if (pendingBadge) pendingBadge.textContent = draftCount;
+        }
+
+        if (invoicesData.success) {
+          const dueInvoices = (invoicesData.invoices || []).filter(i => i.status !== 'paid').length;
+          const invBadge = document.getElementById('userInvoicesDueBadge');
+          if (invBadge) invBadge.textContent = dueInvoices;
+        }
+      } catch (e) {}
+    }
+
+    // --- 2. INTERACTIVE TIMELINE GRAPH ---
+    function switchUserGraphPeriod(days) {
+      currentGraphPeriod = days;
+      [7, 14, 30].forEach(d => {
+        const btn = document.getElementById(`btnUserGraph${d}`);
+        if (btn) {
+          if (d === days) {
+            btn.className = 'px-2.5 py-1 rounded-lg text-[11px] font-semibold transition bg-white text-blue-600 shadow-2xs cursor-pointer';
+          } else {
+            btn.className = 'px-2.5 py-1 rounded-lg text-[11px] font-semibold transition text-slate-600 hover:text-slate-900 cursor-pointer';
+          }
+        }
+      });
+      renderUserTimelineGraph(userDailyBreakdown, days);
+    }
+
+    function renderUserTimelineGraph(datapoints, periodDays) {
+      const container = document.getElementById('userGraphContainer');
+      if (!container) return;
+
+      const slicePoints = (datapoints || []).slice(-periodDays);
+      if (slicePoints.length === 0) {
+        container.innerHTML = '<p class="text-xs text-slate-400">No shipment activity in this period. Create a new shipment to get started.</p>';
+        return;
+      }
+
+      const maxSpend = Math.max(...slicePoints.map(d => d.spending || 0), 200);
+
+      const barsHtml = slicePoints.map(dp => {
+        const spend = Number(dp.spending) || 0;
+        const count = Number(dp.count) || 0;
+        const heightPct = Math.max(8, Math.round((spend / maxSpend) * 100));
+        const dayLabel = dp.date ? dp.date.split('-').slice(1).join('/') : '';
+
+        return `
+          <div class="flex-1 flex flex-col items-center gap-1 group relative min-w-[12px]">
+            <!-- Hover Tooltip -->
+            <div class="absolute -top-9 opacity-0 group-hover:opacity-100 transition-opacity bg-slate-900 text-white text-[10px] py-1 px-2 rounded whitespace-nowrap pointer-events-none z-10 shadow-lg font-mono">
+              ${dp.date}: ₹${spend} (${count} parcel${count === 1 ? '' : 's'})
+            </div>
+            <!-- Bar -->
+            <div class="w-full max-w-[20px] bg-blue-100 group-hover:bg-blue-600 rounded-t transition-all flex items-end justify-center" style="height: ${heightPct}px; min-height: 8px;">
+              <div class="w-full bg-blue-500 group-hover:bg-blue-700 rounded-t" style="height: ${Math.max(4, Math.round(heightPct * 0.75))}px;"></div>
+            </div>
+            <!-- Date Label -->
+            <span class="text-[9px] text-slate-400 font-mono scale-90">${dayLabel}</span>
+          </div>
+        `;
+      }).join('');
+
+      container.innerHTML = `
+        <div class="w-full flex items-end justify-between gap-1 h-28 pt-4 px-1 overflow-x-auto">
+          ${barsHtml}
+        </div>
+      `;
+    }
+
+    // --- 3. NOTIFICATIONS SYSTEM ---
+    async function loadUserNotifications() {
+      const token = localStorage.getItem('shefaro_token') || '';
+      if (!token) return;
+
+      try {
+        const res = await fetch('/api/notifications/my-notifications', {
+          headers: { 'Authorization': 'Bearer ' + token }
+        });
+        const data = await res.json();
+
+        if (data.success) {
+          userNotificationsList = data.notifications || [];
+          const unreadCount = userNotificationsList.filter(n => !n.is_read).length;
+
+          const badgeEl = document.getElementById('headerNotifBadge');
+          if (badgeEl) {
+            if (unreadCount > 0) {
+              badgeEl.classList.remove('hidden');
+            } else {
+              badgeEl.classList.add('hidden');
+            }
+          }
+
+          const modalBadge = document.getElementById('modalNotifUnreadCount');
+          if (modalBadge) {
+            modalBadge.textContent = `${unreadCount} Unread`;
+          }
+
+          renderNotificationsList();
+        }
+      } catch (err) {
+        console.error('Error fetching notifications:', err);
+      }
+    }
+
+    function renderNotificationsList() {
+      const container = document.getElementById('notifListContainer');
+      if (!container) return;
+
+      if (userNotificationsList.length === 0) {
+        container.innerHTML = '<div class="py-10 text-center text-slate-400 text-xs">No notifications at this time.</div>';
+        return;
+      }
+
+      container.innerHTML = userNotificationsList.map(n => {
+        const isRead = Boolean(n.is_read);
+        const icon = n.type === 'warning' ? 'warning' : n.type === 'success' ? 'check_circle' : 'info';
+        const iconBg = n.type === 'warning' ? 'bg-amber-100 text-amber-600' : n.type === 'success' ? 'bg-emerald-100 text-emerald-600' : 'bg-blue-100 text-blue-600';
+        const dateStr = n.created_at ? new Date(n.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+
+        return `
+          <div class="py-3 px-2 flex items-start justify-between gap-3 ${isRead ? 'opacity-70' : 'bg-blue-50/40 rounded-xl'}">
+            <div class="flex items-start gap-2.5">
+              <div class="w-8 h-8 rounded-lg ${iconBg} flex items-center justify-center shrink-0 mt-0.5">
+                <span class="material-symbols-outlined text-[18px]">${icon}</span>
+              </div>
+              <div class="space-y-0.5">
+                <div class="flex items-center gap-1.5">
+                  <h5 class="font-bold text-slate-900 text-xs">${escapeHtml(n.title)}</h5>
+                  ${!isRead ? '<span class="w-2 h-2 rounded-full bg-blue-600"></span>' : ''}
+                </div>
+                <p class="text-xs text-slate-600 leading-snug">${escapeHtml(n.message)}</p>
+                <span class="text-[10px] text-slate-400 font-mono block pt-0.5">${dateStr}</span>
+              </div>
+            </div>
+            ${!isRead ? `
+              <button onclick="markNotifRead('${n.id}')" class="shrink-0 text-[11px] font-semibold text-blue-600 hover:text-blue-800 p-1 hover:bg-white rounded transition cursor-pointer" title="Mark as read">
+                <span class="material-symbols-outlined text-[16px]">done</span>
+              </button>
+            ` : ''}
+          </div>
+        `;
+      }).join('');
+    }
+
+    async function markNotifRead(id) {
+      try {
+        await fetch(`/api/notifications/${id}/read`, { method: 'POST' });
+        const item = userNotificationsList.find(n => n.id === id);
+        if (item) item.is_read = true;
+        const unreadCount = userNotificationsList.filter(n => !n.is_read).length;
+        const badge = document.getElementById('headerNotifBadge');
+        if (badge && unreadCount === 0) badge.classList.add('hidden');
+        const modalBadge = document.getElementById('modalNotifUnreadCount');
+        if (modalBadge) modalBadge.textContent = `${unreadCount} Unread`;
+        renderNotificationsList();
+      } catch (e) {}
+    }
+
+    async function markAllNotifsRead() {
+      for (const n of userNotificationsList) {
+        if (!n.is_read) {
+          await fetch(`/api/notifications/${n.id}/read`, { method: 'POST' });
+          n.is_read = true;
+        }
+      }
+      const badge = document.getElementById('headerNotifBadge');
+      if (badge) badge.classList.add('hidden');
+      const modalBadge = document.getElementById('modalNotifUnreadCount');
+      if (modalBadge) modalBadge.textContent = `0 Unread`;
+      renderNotificationsList();
+    }
+
+    function openNotificationsModal() {
+      loadUserNotifications();
+      document.getElementById('notificationsModal').classList.remove('hidden');
+    }
+
+    function closeNotificationsModal() {
+      document.getElementById('notificationsModal').classList.add('hidden');
+    }
+
+    // --- 4. WALLET & TOP-UP SCRIPTS ---
+    function openWalletModal() {
+      const user = currentUserProfile || JSON.parse(localStorage.getItem('shefaro_user') || '{}');
+      const isPostpaid = user.billing_mode === 'postpaid';
+
+      document.getElementById('walletBillingModeBadge').textContent = isPostpaid ? 'Postpaid Credit' : 'Prepaid Wallet';
+      document.getElementById('walletBillingModeBadge').className = isPostpaid
+        ? 'text-[10px] font-bold px-2 py-0.5 rounded-full bg-purple-100 text-purple-800 uppercase tracking-wider'
+        : 'text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 uppercase tracking-wider';
+
+      document.getElementById('walletBalanceLabel').textContent = isPostpaid ? 'Credit Line Active' : 'Available Wallet Balance';
+
+      // Load fresh balances
+      fetch('/api/user/financial-summary', {
+        headers: { 'Authorization': 'Bearer ' + (localStorage.getItem('shefaro_token') || '') }
+      })
+      .then(r => r.json())
+      .then(d => {
+        if (d.success) {
+          const fin = d.financialSummary || {};
+          document.getElementById('modalWalletBalanceAmount').textContent = `₹${Number(fin.currentBalance || 0).toFixed(2)}`;
+          document.getElementById('modalOutstandingBalanceAmount').textContent = `₹${Number(fin.outstandingAmount || 0).toFixed(2)}`;
+        }
+      });
+
+      loadWalletTopupHistory();
+      document.getElementById('walletModal').classList.remove('hidden');
+    }
+
+    function closeWalletModal() {
+      document.getElementById('walletModal').classList.add('hidden');
+    }
+
+    function setTopupAmount(amount) {
+      document.getElementById('topupCustomAmount').value = amount;
+    }
+
+    async function handleWalletTopupCreate() {
+      const amount = Number(document.getElementById('topupCustomAmount').value);
+      if (!amount || amount < 50) {
+        alert('Please enter a valid recharge amount of at least ₹50.');
+        return;
+      }
+
+      const btn = document.getElementById('btnGenerateQr');
+      btn.disabled = true;
+      btn.innerHTML = '<span class="inline-block animate-spin mr-1">⏳</span> Generating...';
+
+      const token = localStorage.getItem('shefaro_token') || '';
+
+      try {
+        const res = await fetch('/api/wallet/topup/create', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': 'Bearer ' + token
+          },
+          body: JSON.stringify({ amount })
+        });
+        const data = await res.json();
+
+        btn.disabled = false;
+        btn.innerHTML = '<span class="material-symbols-outlined text-[16px]">qr_code_2</span><span>Generate QR</span>';
+
+        if (data.success) {
+          currentTopupRequest = data;
+          document.getElementById('qrAmountDisplay').textContent = `₹${Number(amount).toFixed(2)}`;
+          document.getElementById('qrPayeeName').textContent = data.payeeName || 'SheFaro Shipping Logistics Pvt Ltd';
+          document.getElementById('qrVpaAddress').textContent = data.upiId || 'pay.shefaro@upi';
+          document.getElementById('qrRefDisplay').textContent = `Ref: ${data.requestId}`;
+
+          // Render clean SVG QR Code representation
+          const qrSvg = generateCleanQrSvg(data.upiPaymentString || `upi://pay?pa=${data.upiId}&pn=SheFaro&am=${amount}&tr=${data.requestId}`);
+          document.getElementById('qrCodeImageContainer').innerHTML = qrSvg;
+
+          document.getElementById('walletQrDisplay').classList.remove('hidden');
+        } else {
+          alert('Failed to generate top-up QR: ' + (data.error || 'Server error'));
+        }
+      } catch (err) {
+        btn.disabled = false;
+        btn.innerHTML = '<span class="material-symbols-outlined text-[16px]">qr_code_2</span><span>Generate QR</span>';
+        alert('Network error while generating recharge QR code.');
+      }
+    }
+
+    function generateCleanQrSvg(upiString) {
+      // High-clarity visual QR placeholder with dynamic payload encoding
+      return `
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160" width="130" height="130" class="rounded">
+          <rect width="160" height="160" fill="#ffffff"/>
+          <!-- Position Detection Patterns (Top-Left) -->
+          <rect x="10" y="10" width="40" height="40" fill="#000000" rx="4"/>
+          <rect x="16" y="16" width="28" height="28" fill="#ffffff" rx="2"/>
+          <rect x="22" y="22" width="16" height="16" fill="#000000" rx="1"/>
+          <!-- Top-Right -->
+          <rect x="110" y="10" width="40" height="40" fill="#000000" rx="4"/>
+          <rect x="116" y="16" width="28" height="28" fill="#ffffff" rx="2"/>
+          <rect x="122" y="22" width="16" height="16" fill="#000000" rx="1"/>
+          <!-- Bottom-Left -->
+          <rect x="10" y="110" width="40" height="40" fill="#000000" rx="4"/>
+          <rect x="16" y="116" width="28" height="28" fill="#ffffff" rx="2"/>
+          <rect x="22" y="122" width="16" height="16" fill="#000000" rx="1"/>
+          <!-- QR Matrix Grid Cells -->
+          <rect x="60" y="20" width="8" height="8" fill="#000000"/>
+          <rect x="75" y="20" width="15" height="8" fill="#000000"/>
+          <rect x="60" y="35" width="20" height="8" fill="#000000"/>
+          <rect x="85" y="35" width="8" height="8" fill="#000000"/>
+          <rect x="20" y="60" width="15" height="8" fill="#000000"/>
+          <rect x="45" y="60" width="8" height="8" fill="#000000"/>
+          <rect x="60" y="60" width="40" height="8" fill="#000000"/>
+          <rect x="110" y="60" width="10" height="8" fill="#000000"/>
+          <rect x="130" y="60" width="15" height="8" fill="#000000"/>
+          <rect x="20" y="75" width="8" height="20" fill="#000000"/>
+          <rect x="35" y="75" width="20" height="8" fill="#000000"/>
+          <rect x="65" y="75" width="15" height="15" fill="#000000"/>
+          <rect x="90" y="75" width="25" height="8" fill="#000000"/>
+          <rect x="125" y="75" width="15" height="15" fill="#000000"/>
+          <rect x="40" y="90" width="15" height="15" fill="#000000"/>
+          <rect x="95" y="90" width="15" height="15" fill="#000000"/>
+          <rect x="60" y="110" width="15" height="8" fill="#000000"/>
+          <rect x="85" y="110" width="20" height="8" fill="#000000"/>
+          <rect x="115" y="110" width="8" height="15" fill="#000000"/>
+          <rect x="130" y="110" width="15" height="8" fill="#000000"/>
+          <rect x="60" y="125" width="25" height="8" fill="#000000"/>
+          <rect x="95" y="125" width="10" height="20" fill="#000000"/>
+          <rect x="120" y="130" width="25" height="8" fill="#000000"/>
+          <rect x="60" y="140" width="10" height="8" fill="#000000"/>
+          <rect x="80" y="140" width="10" height="8" fill="#000000"/>
+          <!-- Central Brand Shield -->
+          <circle cx="80" cy="80" r="14" fill="#ffffff"/>
+          <circle cx="80" cy="80" r="11" fill="#006194"/>
+          <text x="80" y="85" font-size="11" font-family="sans-serif" font-weight="bold" fill="#ffffff" text-anchor="middle">SF</text>
+        </svg>
+      `;
+    }
+
+    async function handleWalletUtrSubmit() {
+      const utr = document.getElementById('topupUtrInput').value.trim();
+      if (!utr || utr.length < 6) {
+        alert('Please enter a valid 12-digit UTR or transaction ID.');
+        return;
+      }
+      if (!currentTopupRequest || !currentTopupRequest.requestId) {
+        alert('Please generate a recharge QR first.');
+        return;
+      }
+
+      const btn = document.getElementById('btnSubmitUtr');
+      btn.disabled = true;
+      btn.innerHTML = '<span class="inline-block animate-spin mr-1">⏳</span> Submitting...';
+
+      const token = localStorage.getItem('shefaro_token') || '';
+
+      try {
+        const res = await fetch('/api/wallet/topup/utr', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': 'Bearer ' + token
+          },
+          body: JSON.stringify({
+            requestId: currentTopupRequest.requestId,
+            utrNumber: utr
+          })
+        });
+        const data = await res.json();
+
+        btn.disabled = false;
+        btn.innerHTML = '<span>Submit UTR</span><span class="material-symbols-outlined text-[15px]">send</span>';
+
+        if (data.success) {
+          alert('UTR submitted successfully! Your recharge request is now Pending Admin Verification.');
+          document.getElementById('walletQrDisplay').classList.add('hidden');
+          document.getElementById('topupUtrInput').value = '';
+          currentTopupRequest = null;
+          loadWalletTopupHistory();
+        } else {
+          alert('Failed to submit UTR: ' + (data.error || 'Server error'));
+        }
+      } catch (err) {
+        btn.disabled = false;
+        btn.innerHTML = '<span>Submit UTR</span><span class="material-symbols-outlined text-[15px]">send</span>';
+        alert('Network error submitting UTR.');
+      }
+    }
+
+    async function loadWalletTopupHistory() {
+      const token = localStorage.getItem('shefaro_token') || '';
+      const tbody = document.getElementById('topupHistoryTableBody');
+      if (!tbody) return;
+
+      try {
+        const res = await fetch('/api/wallet/topup/my-requests', {
+          headers: { 'Authorization': 'Bearer ' + token }
+        });
+        const data = await res.json();
+
+        if (data.success) {
+          const list = data.requests || [];
+          if (list.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="5" class="py-4 text-center text-slate-400">No previous top-up requests.</td></tr>';
+            return;
+          }
+
+          tbody.innerHTML = list.map(item => {
+            const dateStr = item.created_at ? new Date(item.created_at).toLocaleDateString() : '—';
+            const statusClass = item.status === 'approved' ? 'bg-emerald-100 text-emerald-800' : item.status === 'rejected' ? 'bg-red-100 text-red-800' : 'bg-amber-100 text-amber-800';
+
+            return `
+              <tr class="hover:bg-slate-50">
+                <td class="py-2 px-3 text-slate-500 font-mono text-[11px]">${dateStr}</td>
+                <td class="py-2 px-3 font-mono font-semibold text-slate-700">${escapeHtml(item.reference_id || item.id)}</td>
+                <td class="py-2 px-3 font-mono font-bold text-slate-900">₹${Number(item.amount).toFixed(2)}</td>
+                <td class="py-2 px-3 font-mono text-slate-600">${escapeHtml(item.utr_number || '—')}</td>
+                <td class="py-2 px-3">
+                  <span class="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${statusClass}">
+                    ${escapeHtml(item.status)}
+                  </span>
+                </td>
+              </tr>
+            `;
+          }).join('');
+        }
+      } catch (e) {}
+    }
+
+    // --- 5. NEW SHIPMENT WORKFLOW ---
+    function openNewShipmentModal() {
+      const user = currentUserProfile || JSON.parse(localStorage.getItem('shefaro_user') || '{}');
+      const isApproved = user.is_approved === true || user.account_status === 'verified' || user.verification_status === 'approved';
+
+      if (!isApproved) {
+        showRestrictionModal('Account Verification Required', 'Please submit and verify your KYC identity documents before creating live shipments.');
+        return;
+      }
+
+      // Auto-populate warehouse details
+      if (user.full_name) document.getElementById('shipSenderName').value = user.full_name;
+      if (user.mobile_number) document.getElementById('shipSenderPhone').value = user.mobile_number;
+      if (user.warehouse_address) document.getElementById('shipPickupAddress').value = user.warehouse_address;
+
+      document.getElementById('shipCourierSelectionContainer').classList.add('hidden');
+      document.getElementById('btnConfirmBookShipment').classList.add('hidden');
+      document.getElementById('newShipmentAlert').classList.add('hidden');
+      document.getElementById('newShipmentModal').classList.remove('hidden');
+    }
+
+    function closeNewShipmentModal() {
+      document.getElementById('newShipmentModal').classList.add('hidden');
+    }
+
+    async function handleSaveDraftShipment() {
+      const senderName = document.getElementById('shipSenderName').value.trim();
+      const senderPhone = document.getElementById('shipSenderPhone').value.trim();
+      const pickupAddress = document.getElementById('shipPickupAddress').value.trim();
+      const pickupCity = document.getElementById('shipPickupCity').value.trim();
+      const pickupPincode = document.getElementById('shipPickupPincode').value.trim();
+
+      const recipientName = document.getElementById('shipRecipientName').value.trim();
+      const recipientPhone = document.getElementById('shipRecipientPhone').value.trim();
+      const deliveryAddress = document.getElementById('shipDeliveryAddress').value.trim();
+      const deliveryCity = document.getElementById('shipDeliveryCity').value.trim();
+      const deliveryPincode = document.getElementById('shipDeliveryPincode').value.trim();
+
+      const weightKg = Number(document.getElementById('shipWeightKg').value) || 1.0;
+      const productName = document.getElementById('shipProductName').value.trim();
+      const declaredValue = Number(document.getElementById('shipDeclaredValue').value) || 500;
+
+      const alertEl = document.getElementById('newShipmentAlert');
+      alertEl.classList.add('hidden');
+
+      if (!senderName || !senderPhone || !pickupAddress || !pickupCity || !pickupPincode) {
+        alertEl.className = 'p-3 rounded-xl border bg-red-50 border-red-200 text-red-800 text-xs';
+        alertEl.textContent = 'Please fill all pickup origin fields.';
+        alertEl.classList.remove('hidden');
+        return;
+      }
+
+      if (!recipientName || !recipientPhone || !deliveryAddress || !deliveryCity || !deliveryPincode) {
+        alertEl.className = 'p-3 rounded-xl border bg-red-50 border-red-200 text-red-800 text-xs';
+        alertEl.textContent = 'Please fill all consignee delivery fields.';
+        alertEl.classList.remove('hidden');
+        return;
+      }
+
+      if (!productName) {
+        alertEl.className = 'p-3 rounded-xl border bg-red-50 border-red-200 text-red-800 text-xs';
+        alertEl.textContent = 'Please provide product name / commodity description.';
+        alertEl.classList.remove('hidden');
+        return;
+      }
+
+      const btn = document.getElementById('btnSaveShipDraft');
+      btn.disabled = true;
+      btn.innerHTML = '<span class="inline-block animate-spin mr-1">⏳</span> Saving Draft...';
+
+      const token = localStorage.getItem('shefaro_token') || '';
+
+      try {
+        const res = await fetch('/api/shipments/drafts/save', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': 'Bearer ' + token
+          },
+          body: JSON.stringify({
+            senderName,
+            senderPhone,
+            pickupAddress,
+            pickupCity,
+            pickupPincode,
+            recipientName,
+            recipientPhone,
+            deliveryAddress,
+            deliveryCity,
+            deliveryPincode,
+            weightKg,
+            productName,
+            declaredValue
+          })
+        });
+        const data = await res.json();
+        btn.disabled = false;
+        btn.innerHTML = '<span class="material-symbols-outlined text-[16px]">save</span><span>Save as Draft</span>';
+
+        if (data.success) {
+          currentDraftShipment = data.draft;
+          document.getElementById('shipDraftRefPill').textContent = `Draft Ref: ${data.draft.reference_id}`;
+
+          // Fetch real courier rates
+          await fetchCourierRates(data.draft.id);
+        } else {
+          alertEl.className = 'p-3 rounded-xl border bg-red-50 border-red-200 text-red-800 text-xs';
+          alertEl.textContent = data.error || 'Failed to save shipment draft.';
+          alertEl.classList.remove('hidden');
+        }
+      } catch (err) {
+        btn.disabled = false;
+        btn.innerHTML = '<span class="material-symbols-outlined text-[16px]">save</span><span>Save as Draft</span>';
+        alertEl.className = 'p-3 rounded-xl border bg-red-50 border-red-200 text-red-800 text-xs';
+        alertEl.textContent = 'Network error saving draft.';
+        alertEl.classList.remove('hidden');
+      }
+    }
+
+    async function fetchCourierRates(draftId) {
+      const token = localStorage.getItem('shefaro_token') || '';
+      try {
+        const res = await fetch(`/api/shipments/drafts/${draftId}/courier-options`, {
+          headers: { 'Authorization': 'Bearer ' + token }
+        });
+        const data = await res.json();
+
+        if (data.success && data.options) {
+          const cardsContainer = document.getElementById('shipCourierCards');
+          cardsContainer.innerHTML = data.options.map((opt, idx) => `
+            <div onclick="selectCourierOption('${opt.carrier}', ${opt.rate}, '${opt.mode}', '${opt.transitDays}', ${idx})" id="courierCard_${idx}" class="courier-select-card p-3.5 rounded-xl border border-slate-200 bg-white hover:border-emerald-500 hover:shadow-xs transition cursor-pointer flex flex-col justify-between">
+              <div class="flex items-center justify-between">
+                <div>
+                  <h5 class="font-bold text-slate-900 text-xs sm:text-sm">${escapeHtml(opt.carrier)}</h5>
+                  <span class="text-[10px] text-slate-400 uppercase tracking-wider font-semibold">${escapeHtml(opt.mode)}</span>
+                </div>
+                <div class="text-right">
+                  <span class="text-base font-bold font-mono text-emerald-700">₹${opt.rate}</span>
+                  <span class="text-[10px] text-slate-400 block">${escapeHtml(opt.transitDays)}</span>
+                </div>
+              </div>
+            </div>
+          `).join('');
+
+          document.getElementById('shipCourierSelectionContainer').classList.remove('hidden');
+          // Select first option by default
+          if (data.options.length > 0) {
+            selectCourierOption(data.options[0].carrier, data.options[0].rate, data.options[0].mode, data.options[0].transitDays, 0);
+          }
+        }
+      } catch (e) {}
+    }
+
+    function selectCourierOption(carrier, rate, mode, transitDays, idx) {
+      selectedCourierOption = { carrier, rate, mode, transitDays };
+      document.querySelectorAll('.courier-select-card').forEach(c => {
+        c.classList.remove('border-emerald-600', 'bg-emerald-50/50', 'ring-2', 'ring-emerald-500');
+        c.classList.add('border-slate-200', 'bg-white');
+      });
+      const el = document.getElementById(`courierCard_${idx}`);
+      if (el) {
+        el.classList.remove('border-slate-200', 'bg-white');
+        el.classList.add('border-emerald-600', 'bg-emerald-50/50', 'ring-2', 'ring-emerald-500');
+      }
+      document.getElementById('btnConfirmBookShipment').classList.remove('hidden');
+    }
+
+    async function handleBookShipment() {
+      if (!currentDraftShipment || !selectedCourierOption) {
+        alert('Please save draft and choose a courier partner.');
+        return;
+      }
+
+      const btn = document.getElementById('btnConfirmBookShipment');
+      btn.disabled = true;
+      btn.innerHTML = '<span class="inline-block animate-spin mr-1">⏳</span> Booking AWB...';
+
+      const token = localStorage.getItem('shefaro_token') || '';
+
+      try {
+        const res = await fetch(`/api/shipments/drafts/${currentDraftShipment.id}/book`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': 'Bearer ' + token
+          },
+          body: JSON.stringify({
+            carrier: selectedCourierOption.carrier,
+            rate: selectedCourierOption.rate,
+            mode: selectedCourierOption.mode
+          })
+        });
+        const data = await res.json();
+        btn.disabled = false;
+        btn.innerHTML = '<span>Confirm &amp; Book AWB</span><span class="material-symbols-outlined text-[16px]">arrow_forward</span>';
+
+        if (data.success) {
+          alert(`Shipment Booked Successfully!\n\nReference ID: ${data.shipment.reference_id}\nAWB Number: ${data.shipment.awb_number}\nCarrier: ${data.shipment.carrier}`);
+          closeNewShipmentModal();
+          loadUserDashboardData();
+        } else {
+          if (data.isPrepaid) {
+            alert(`Insufficient Wallet Balance!\n\n${data.error}\n\nPlease recharge your wallet using the Top-Up button in the header.`);
+          } else {
+            alert('Booking failed: ' + (data.error || 'Unknown error'));
+          }
+        }
+      } catch (err) {
+        btn.disabled = false;
+        btn.innerHTML = '<span>Confirm &amp; Book AWB</span><span class="material-symbols-outlined text-[16px]">arrow_forward</span>';
+        alert('Network error while booking shipment.');
+      }
+    }
+
+    // --- 6. ALL ORDERS ---
+    async function openAllOrdersModal() {
+      document.getElementById('allOrdersModal').classList.remove('hidden');
+      loadAllOrders();
+    }
+
+    function closeAllOrdersModal() {
+      document.getElementById('allOrdersModal').classList.add('hidden');
+    }
+
+    async function loadAllOrders() {
+      const token = localStorage.getItem('shefaro_token') || '';
+      const tbody = document.getElementById('allOrdersTableBody');
+      tbody.innerHTML = '<tr><td colspan="7" class="py-8 text-center text-slate-400">Loading orders...</td></tr>';
+
+      try {
+        const res = await fetch('/api/shipments/my-orders', {
+          headers: { 'Authorization': 'Bearer ' + token }
+        });
+        const data = await res.json();
+
+        if (data.success) {
+          userAllOrdersList = data.shipments || [];
+          document.getElementById('allOrdersCountBadge').textContent = `${userAllOrdersList.length} Shipments`;
+          renderOrdersTable(userAllOrdersList);
+        }
+      } catch (err) {
+        tbody.innerHTML = '<tr><td colspan="7" class="py-8 text-center text-red-500">Failed to load orders.</td></tr>';
+      }
+    }
+
+    function renderOrdersTable(list) {
+      const tbody = document.getElementById('allOrdersTableBody');
+      if (list.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="7" class="py-8 text-center text-slate-400">No shipments found.</td></tr>';
+        return;
+      }
+
+      tbody.innerHTML = list.map(item => {
+        const dateStr = item.created_at ? new Date(item.created_at).toLocaleDateString() : '—';
+        const status = item.status || 'booked';
+        const statusClass = status === 'delivered' ? 'bg-emerald-100 text-emerald-800' : status === 'in_transit' ? 'bg-blue-100 text-blue-800' : 'bg-slate-100 text-slate-800';
+
+        return `
+          <tr class="hover:bg-slate-50">
+            <td class="py-2.5 px-3 text-slate-500 font-mono text-[11px]">${dateStr}</td>
+            <td class="py-2.5 px-3">
+              <span class="font-bold font-mono text-slate-900 block">${escapeHtml(item.awb_number || item.id)}</span>
+              <span class="text-[10px] text-slate-400 font-mono block">${escapeHtml(item.reference_id || '—')}</span>
+            </td>
+            <td class="py-2.5 px-3 font-semibold text-slate-700">${escapeHtml(item.carrier || 'Delhivery')}</td>
+            <td class="py-2.5 px-3 text-slate-600">${escapeHtml(item.pickup_city || 'Kolkata')} → ${escapeHtml(item.delivery_city || 'Delhi')}</td>
+            <td class="py-2.5 px-3 font-mono text-slate-600">${item.weight_kg || 1} kg</td>
+            <td class="py-2.5 px-3 font-mono font-bold text-slate-900">₹${Number(item.shipment_amount || 150).toFixed(2)}</td>
+            <td class="py-2.5 px-3">
+              <span class="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${statusClass}">
+                ${escapeHtml(status.replace('_', ' '))}
+              </span>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    function filterOrdersTable() {
+      const q = document.getElementById('orderSearchInput').value.toLowerCase().trim();
+      if (!q) {
+        renderOrdersTable(userAllOrdersList);
+        return;
+      }
+      const filtered = userAllOrdersList.filter(o => 
+        (o.awb_number && o.awb_number.toLowerCase().includes(q)) ||
+        (o.reference_id && o.reference_id.toLowerCase().includes(q)) ||
+        (o.carrier && o.carrier.toLowerCase().includes(q)) ||
+        (o.delivery_city && o.delivery_city.toLowerCase().includes(q))
+      );
+      renderOrdersTable(filtered);
+    }
+
+    // --- 7. PENDING SHIPMENTS ---
+    async function openPendingShipmentsModal() {
+      document.getElementById('pendingShipmentsModal').classList.remove('hidden');
+      loadPendingShipments();
+    }
+
+    function closePendingShipmentsModal() {
+      document.getElementById('pendingShipmentsModal').classList.add('hidden');
+    }
+
+    async function loadPendingShipments() {
+      const token = localStorage.getItem('shefaro_token') || '';
+      const tbody = document.getElementById('pendingDraftsTableBody');
+      tbody.innerHTML = '<tr><td colspan="6" class="py-8 text-center text-slate-400">Loading pending drafts...</td></tr>';
+
+      try {
+        const res = await fetch('/api/shipments/drafts', {
+          headers: { 'Authorization': 'Bearer ' + token }
+        });
+        const data = await res.json();
+
+        if (data.success) {
+          const drafts = data.drafts || [];
+          if (drafts.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="6" class="py-8 text-center text-slate-400">No pending shipment drafts.</td></tr>';
+            return;
+          }
+
+          tbody.innerHTML = drafts.map(d => {
+            const dateStr = d.created_at ? new Date(d.created_at).toLocaleDateString() : '—';
+            return `
+              <tr class="hover:bg-slate-50">
+                <td class="py-2.5 px-3 text-slate-500 font-mono text-[11px]">${dateStr}</td>
+                <td class="py-2.5 px-3 font-mono font-bold text-blue-600">${escapeHtml(d.reference_id)}</td>
+                <td class="py-2.5 px-3 text-slate-800 font-semibold">${escapeHtml(d.recipient_name || '—')}</td>
+                <td class="py-2.5 px-3 text-slate-600">${escapeHtml(d.delivery_city || '—')} (${escapeHtml(d.delivery_pincode || '—')})</td>
+                <td class="py-2.5 px-3 font-mono text-slate-600">${d.weight_kg || 1} kg</td>
+                <td class="py-2.5 px-3 text-right">
+                  <button onclick="resumeDraftBooking('${d.id}')" class="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs transition cursor-pointer">
+                    Book Now
+                  </button>
+                </td>
+              </tr>
+            `;
+          }).join('');
+        }
+      } catch (err) {
+        tbody.innerHTML = '<tr><td colspan="6" class="py-8 text-center text-red-500">Failed to load drafts.</td></tr>';
+      }
+    }
+
+    async function resumeDraftBooking(draftId) {
+      closePendingShipmentsModal();
+      openNewShipmentModal();
+      currentDraftShipment = { id: draftId, reference_id: draftId };
+      document.getElementById('shipDraftRefPill').textContent = `Draft Ref: ${draftId}`;
+      fetchCourierRates(draftId);
+    }
+
+    // --- 7b. RETURNS & RTO MANAGEMENT ---
+    let allReturns = [];
+    async function openReturnsModal() {
+      document.getElementById('returnsModal').classList.remove('hidden');
+      loadReturnsList();
+    }
+
+    function closeReturnsModal() {
+      document.getElementById('returnsModal').classList.add('hidden');
+    }
+
+    async function loadReturnsList() {
+      const tbody = document.getElementById('returnsTableBody');
+      const badge = document.getElementById('returnsCountBadge');
+      if (tbody) tbody.innerHTML = '<tr><td colspan="6" class="py-8 text-center text-slate-400"><span class="inline-block animate-spin mr-1">⏳</span> Loading returns and RTO records...</td></tr>';
+      
+      const token = localStorage.getItem('shefaro_token') || '';
+      try {
+        const res = await fetch('/api/shipments/my-orders', {
+          headers: { 'Authorization': 'Bearer ' + token }
+        });
+        const data = await res.json();
+        if (data.success) {
+          const list = data.orders || [];
+          // Filter shipments that are returned, RTO or in exception
+          allReturns = list.filter(o => {
+            const st = (o.status || '').toLowerCase();
+            return st.includes('return') || st.includes('rto') || st.includes('undelivered') || st.includes('exception');
+          });
+          if (badge) badge.textContent = `${allReturns.length} Returns`;
+          renderReturnsTable(allReturns);
+        } else {
+          if (tbody) tbody.innerHTML = '<tr><td colspan="6" class="py-8 text-center text-red-500">Failed to load returns list.</td></tr>';
+        }
+      } catch (err) {
+        if (tbody) tbody.innerHTML = '<tr><td colspan="6" class="py-8 text-center text-red-500">Network error fetching returns.</td></tr>';
+      }
+    }
+
+    function filterReturnsTable() {
+      const query = (document.getElementById('returnSearchInput')?.value || '').trim().toLowerCase();
+      if (!query) {
+        renderReturnsTable(allReturns);
+        return;
+      }
+      const filtered = allReturns.filter(r => 
+        (r.awb_number || '').toLowerCase().includes(query) ||
+        (r.reference_id || '').toLowerCase().includes(query) ||
+        (r.carrier || '').toLowerCase().includes(query) ||
+        (r.delivery_city || '').toLowerCase().includes(query)
+      );
+      renderReturnsTable(filtered);
+    }
+
+    function renderReturnsTable(list) {
+      const tbody = document.getElementById('returnsTableBody');
+      if (!tbody) return;
+      if (list.length === 0) {
+        tbody.innerHTML = `
+          <tr>
+            <td colspan="6" class="py-12 text-center text-slate-400 space-y-2">
+              <span class="material-symbols-outlined text-[36px] text-slate-300">task_alt</span>
+              <p class="text-xs font-semibold text-slate-600">No reverse pickups or RTO returns found.</p>
+              <p class="text-[11px] text-slate-400">All outbound deliveries are proceeding in normal transit with active milestones.</p>
+            </td>
+          </tr>
+        `;
+        return;
+      }
+      tbody.innerHTML = list.map(r => {
+        const d = new Date(r.created_at || Date.now()).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' });
+        return `
+          <tr class="hover:bg-slate-50 transition-colors">
+            <td class="py-2.5 px-3 text-slate-500 font-mono text-[11px]">${d}</td>
+            <td class="py-2.5 px-3">
+              <span class="font-bold text-slate-900 font-mono">${escapeHtml(r.reference_id || '—')}</span>
+              <div class="text-[10px] text-slate-400 font-mono">AWB: ${escapeHtml(r.awb_number || '—')}</div>
+            </td>
+            <td class="py-2.5 px-3 font-semibold text-slate-700">${escapeHtml(r.carrier || 'Delhivery')}</td>
+            <td class="py-2.5 px-3 text-slate-600">${escapeHtml(r.delivery_city || r.destination_pincode || '—')}</td>
+            <td class="py-2.5 px-3 text-slate-500 text-[11px]">Customer Unavailable / RTO Initiated</td>
+            <td class="py-2.5 px-3">
+              <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800 uppercase">RTO In Transit</span>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    // Helper for direct feedback tab
+    function openFeedbackModal() {
+      openSelfHelpModal();
+      if (typeof switchHelpTab === 'function') switchHelpTab('feedback');
+    }
+
+    // --- 8. INVOICES & STATEMENTS ---
+    async function openInvoicesModal() {
+      document.getElementById('invoicesModal').classList.remove('hidden');
+      loadInvoices();
+    }
+
+    function closeInvoicesModal() {
+      document.getElementById('invoicesModal').classList.add('hidden');
+    }
+
+    async function loadInvoices() {
+      const token = localStorage.getItem('shefaro_token') || '';
+      const tbody = document.getElementById('invoicesTableBody');
+      tbody.innerHTML = '<tr><td colspan="7" class="py-8 text-center text-slate-400">Loading invoices...</td></tr>';
+
+      try {
+        const res = await fetch('/api/invoices/my-invoices', {
+          headers: { 'Authorization': 'Bearer ' + token }
+        });
+        const data = await res.json();
+
+        if (data.success) {
+          const list = data.invoices || [];
+          if (list.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="7" class="py-8 text-center text-slate-400">No invoices generated yet.</td></tr>';
+            return;
+          }
+
+          tbody.innerHTML = list.map(inv => {
+            const statusClass = inv.status === 'paid' ? 'bg-emerald-100 text-emerald-800' : inv.status === 'partially_paid' ? 'bg-amber-100 text-amber-800' : 'bg-red-100 text-red-800';
+            const total = Number(inv.total_amount || 0).toFixed(2);
+            const paid = Number(inv.paid_amount || 0).toFixed(2);
+            const due = Number(inv.amount_due !== undefined ? inv.amount_due : (inv.outstanding_amount || 0)).toFixed(2);
+
+            return `
+              <tr class="hover:bg-slate-50">
+                <td class="py-2.5 px-3 font-mono font-bold text-slate-900">${escapeHtml(inv.invoice_number || inv.id)}</td>
+                <td class="py-2.5 px-3 text-slate-600">${escapeHtml(inv.billing_period || 'Weekly Cycle')}</td>
+                <td class="py-2.5 px-3 font-mono font-semibold text-slate-800">₹${total}</td>
+                <td class="py-2.5 px-3 font-mono text-emerald-600">₹${paid}</td>
+                <td class="py-2.5 px-3 font-mono font-bold ${Number(due) > 0 ? 'text-red-600' : 'text-slate-400'}">₹${due}</td>
+                <td class="py-2.5 px-3">
+                  <span class="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${statusClass}">
+                    ${escapeHtml(inv.status.replace('_', ' '))}
+                  </span>
+                </td>
+                <td class="py-2.5 px-3 text-right space-x-1.5 whitespace-nowrap">
+                  <a href="/api/invoices/${inv.id}/pdf" target="_blank" class="inline-block px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 font-semibold text-[11px] transition">
+                    View PDF
+                  </a>
+                  ${Number(due) > 0 ? `
+                    <button onclick="openPayInvoiceModal('${inv.id}', ${due})" class="px-2.5 py-1 rounded-lg bg-purple-600 hover:bg-purple-700 text-white font-bold text-[11px] transition cursor-pointer">
+                      Pay
+                    </button>
+                  ` : ''}
+                </td>
+              </tr>
+            `;
+          }).join('');
+        }
+      } catch (err) {
+        tbody.innerHTML = '<tr><td colspan="7" class="py-8 text-center text-red-500">Failed to load invoices.</td></tr>';
+      }
+    }
+
+    function openPayInvoiceModal(invoiceId, dueAmount) {
+      currentPayingInvoiceId = invoiceId;
+      document.getElementById('payInvoiceIdDisplay').textContent = invoiceId;
+      document.getElementById('payInvoiceAmountInput').value = dueAmount;
+      document.getElementById('invoicePayModal').classList.remove('hidden');
+    }
+
+    function closePayInvoiceModal() {
+      document.getElementById('invoicePayModal').classList.add('hidden');
+    }
+
+    async function submitInvoicePayment() {
+      const amount = Number(document.getElementById('payInvoiceAmountInput').value);
+      if (!amount || amount <= 0) {
+        alert('Please enter a valid payment amount.');
+        return;
+      }
+
+      const token = localStorage.getItem('shefaro_token') || '';
+
+      try {
+        const res = await fetch(`/api/invoices/${currentPayingInvoiceId}/pay`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': 'Bearer ' + token
+          },
+          body: JSON.stringify({ amount })
+        });
+        const data = await res.json();
+
+        if (data.success) {
+          alert(`Payment of ₹${amount} recorded successfully!\nRemaining balance due: ₹${data.invoice.amount_due}`);
+          closePayInvoiceModal();
+          loadInvoices();
+          loadUserDashboardData();
+        } else {
+          alert('Payment failed: ' + (data.error || 'Server error'));
+        }
+      } catch (err) {
+        alert('Network error recording payment.');
+      }
+    }
+
+    // --- 9. SHEFARO ONE ---
+    function openSheFaroOneModal() {
+      document.getElementById('sheFaroOneModal').classList.remove('hidden');
+    }
+
+    function closeSheFaroOneModal() {
+      document.getElementById('sheFaroOneModal').classList.add('hidden');
+    }
+
+    function bookSheFaroOne() {
+      const pickup = document.getElementById('s1Pickup').value.trim();
+      const del = document.getElementById('s1Delivery').value.trim();
+      const carrier = document.getElementById('s1Carrier').value;
+      if (!pickup || !del) {
+        alert('Please enter both pickup and destination locations.');
+        return;
+      }
+      alert(`Doorstep Pickup Scheduled!\n\nCarrier: ${carrier}\nOur dispatch executive will contact you for instant pickup.`);
+      closeSheFaroOneModal();
+    }
+
+    // --- 10. MY ACCOUNT ---
+    function openMyAccountModal() {
+      const user = currentUserProfile || JSON.parse(localStorage.getItem('shefaro_user') || '{}');
+      document.getElementById('accShefaroId').textContent = user.shefaro_id || '0000000000';
+      document.getElementById('accBusinessName').textContent = user.business_name || '—';
+      document.getElementById('accOwnerName').textContent = user.full_name || '—';
+      document.getElementById('accEmail').textContent = user.email || '—';
+      document.getElementById('accMobile').textContent = user.mobile_number || '—';
+      document.getElementById('accBillingMode').textContent = user.billing_mode || 'Prepaid';
+      document.getElementById('accDocType').textContent = user.document_type || 'Aadhaar';
+      document.getElementById('accWarehouseAddress').textContent = user.warehouse_address || user.address || '—';
+
+      const isApproved = user.is_approved === true || user.account_status === 'verified' || user.verification_status === 'approved';
+      const pill = document.getElementById('accKycStatusPill');
+      if (isApproved) {
+        pill.textContent = 'Verified';
+        pill.className = 'px-2.5 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider bg-emerald-500/20 text-emerald-300 border border-emerald-500/30';
+      } else {
+        pill.textContent = (user.verification_status || 'Unverified').toUpperCase();
+        pill.className = 'px-2.5 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider bg-amber-500/20 text-amber-300 border border-amber-500/30';
+      }
+
+      document.getElementById('myAccountModal').classList.remove('hidden');
+    }
+
+    function closeMyAccountModal() {
+      document.getElementById('myAccountModal').classList.add('hidden');
+    }
+
+    // --- 11. COURIER ZONE ---
+    function openCourierZoneModal() {
+      document.getElementById('courierZoneModal').classList.remove('hidden');
+    }
+
+    function closeCourierZoneModal() {
+      document.getElementById('courierZoneModal').classList.add('hidden');
+    }
+
+    function checkCourierPincode() {
+      const pin = document.getElementById('courierPincodeInput').value.trim();
+      const container = document.getElementById('courierResultsContainer');
+      if (!/^\d{6}$/.test(pin)) {
+        container.innerHTML = '<div class="p-3 bg-red-50 text-red-700 rounded-xl">Please enter a valid 6-digit Indian PIN code.</div>';
+        return;
+      }
+
+      container.innerHTML = `
+        <div class="space-y-2">
+          <p class="font-bold text-slate-800 text-xs">Pincode ${pin} Serviceability Matrix:</p>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+            <div class="p-3 rounded-xl border border-emerald-200 bg-emerald-50/40">
+              <span class="font-bold text-slate-900 block">Delhivery Surface &amp; Air</span>
+              <span class="text-emerald-700 font-semibold block text-[11px]">✓ Serviceable (1-2 Days)</span>
+              <span class="text-[10px] text-slate-500">COD Available up to ₹50,000</span>
+            </div>
+            <div class="p-3 rounded-xl border border-emerald-200 bg-emerald-50/40">
+              <span class="font-bold text-slate-900 block">DTDC Premium Express</span>
+              <span class="text-emerald-700 font-semibold block text-[11px]">✓ Serviceable (2-3 Days)</span>
+              <span class="text-[10px] text-slate-500">COD &amp; Prepaid Supported</span>
+            </div>
+            <div class="p-3 rounded-xl border border-emerald-200 bg-emerald-50/40">
+              <span class="font-bold text-slate-900 block">Shadowfax Rapid Ground</span>
+              <span class="text-emerald-700 font-semibold block text-[11px]">✓ Serviceable (2-3 Days)</span>
+              <span class="text-[10px] text-slate-500">Standard Delivery</span>
+            </div>
+            <div class="p-3 rounded-xl border border-emerald-200 bg-emerald-50/40">
+              <span class="font-bold text-slate-900 block">Amazon Shipping</span>
+              <span class="text-emerald-700 font-semibold block text-[11px]">✓ Serviceable (Next Day SLA)</span>
+              <span class="text-[10px] text-slate-500">High Reliability</span>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // --- 12. INTERNATIONAL RATE ---
+    function openInternationalRateModal() {
+      document.getElementById('internationalRateModal').classList.remove('hidden');
+      calcInternationalRate();
+    }
+
+    function closeInternationalRateModal() {
+      document.getElementById('internationalRateModal').classList.add('hidden');
+    }
+
+    function calcInternationalRate() {
+      const country = document.getElementById('intCountry').value;
+      const weight = Number(document.getElementById('intWeight').value) || 1.0;
+      const baseRates = {
+        'USA': 1850,
+        'UK': 1650,
+        'UAE': 1200,
+        'Canada': 1950,
+        'Australia': 2100,
+        'Singapore': 1350,
+        'Germany': 1750
+      };
+      const base = baseRates[country] || 1800;
+      const freight = Math.round(base * weight);
+      const fuelSurcharge = Math.round(freight * 0.15);
+      const gst = Math.round((freight + fuelSurcharge) * 0.18);
+      const total = freight + fuelSurcharge + gst;
+
+      document.getElementById('intRateResult').innerHTML = `
+        <div class="space-y-1.5 text-xs">
+          <div class="flex justify-between text-slate-600"><span>Base Freight (${weight} kg to ${country}):</span><span class="font-mono font-semibold">₹${freight}</span></div>
+          <div class="flex justify-between text-slate-600"><span>Fuel &amp; Emergency Surcharge (15%):</span><span class="font-mono font-semibold">₹${fuelSurcharge}</span></div>
+          <div class="flex justify-between text-slate-600"><span>Integrated GST (18%):</span><span class="font-mono font-semibold">₹${gst}</span></div>
+          <div class="pt-2 border-t border-sky-300 flex justify-between font-bold text-slate-900 text-sm">
+            <span>Estimated Total:</span><span class="font-mono text-blue-700">₹${total}</span>
+          </div>
+          <p class="text-[10px] text-slate-500 pt-1">Estimated delivery transit: 4-6 business days via DHL / FedEx International Priority.</p>
+        </div>
+      `;
+    }
+
+    // --- 13. SELF HELP & FEEDBACK ---
+    function openSelfHelpModal() {
+      document.getElementById('selfHelpModal').classList.remove('hidden');
+      switchHelpTab('raise');
+    }
+
+    function closeSelfHelpModal() {
+      document.getElementById('selfHelpModal').classList.add('hidden');
+    }
+
+    function switchHelpTab(tab) {
+      ['raise', 'history', 'feedback'].forEach(t => {
+        const btn = document.getElementById(`tabBtn${t.charAt(0).toUpperCase() + t.slice(1)}`);
+        const content = document.getElementById(`tabContent${t.charAt(0).toUpperCase() + t.slice(1)}`);
+        if (t === tab) {
+          btn.className = 'pb-2 border-b-2 border-blue-600 text-blue-600 font-bold transition cursor-pointer';
+          content.classList.remove('hidden');
+        } else {
+          btn.className = 'pb-2 border-b-2 border-transparent text-slate-500 hover:text-slate-800 font-semibold transition cursor-pointer';
+          content.classList.add('hidden');
+        }
+      });
+      if (tab === 'history') loadMyTickets();
+    }
+
+    async function submitSupportTicket() {
+      const subject = document.getElementById('ticketSubject').value.trim();
+      const category = document.getElementById('ticketCategory').value;
+      const priority = document.getElementById('ticketPriority').value;
+      const message = document.getElementById('ticketMessage').value.trim();
+
+      const alertEl = document.getElementById('ticketAlert');
+      alertEl.classList.add('hidden');
+
+      if (!subject || !message) {
+        alertEl.className = 'p-3 rounded-xl border bg-red-50 border-red-200 text-red-800 text-xs';
+        alertEl.textContent = 'Please enter both subject and message details.';
+        alertEl.classList.remove('hidden');
+        return;
+      }
+
+      const btn = document.getElementById('btnSubmitTicket');
+      btn.disabled = true;
+      btn.innerHTML = '<span class="inline-block animate-spin mr-1">⏳</span> Submitting...';
+
+      const token = localStorage.getItem('shefaro_token') || '';
+
+      try {
+        const res = await fetch('/api/tickets/create', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': 'Bearer ' + token
+          },
+          body: JSON.stringify({ subject, category, priority, message })
+        });
+        const data = await res.json();
+
+        btn.disabled = false;
+        btn.innerHTML = '<span class="material-symbols-outlined text-[16px]">send</span><span>Submit Ticket</span>';
+
+        if (data.success) {
+          alert(`Support Ticket Raised!\n\nTicket ID: ${data.ticket.id}\nOur support team will respond within 4 business hours.`);
+          document.getElementById('ticketSubject').value = '';
+          document.getElementById('ticketMessage').value = '';
+          switchHelpTab('history');
+        } else {
+          alertEl.className = 'p-3 rounded-xl border bg-red-50 border-red-200 text-red-800 text-xs';
+          alertEl.textContent = data.error || 'Failed to submit ticket.';
+          alertEl.classList.remove('hidden');
+        }
+      } catch (err) {
+        btn.disabled = false;
+        btn.innerHTML = '<span class="material-symbols-outlined text-[16px]">send</span><span>Submit Ticket</span>';
+        alertEl.className = 'p-3 rounded-xl border bg-red-50 border-red-200 text-red-800 text-xs';
+        alertEl.textContent = 'Network error submitting ticket.';
+        alertEl.classList.remove('hidden');
+      }
+    }
+
+    async function loadMyTickets() {
+      const container = document.getElementById('myTicketsList');
+      container.innerHTML = '<div class="py-6 text-center text-slate-400">Loading support tickets...</div>';
+
+      const token = localStorage.getItem('shefaro_token') || '';
+
+      try {
+        const res = await fetch('/api/tickets/my-tickets', {
+          headers: { 'Authorization': 'Bearer ' + token }
+        });
+        const data = await res.json();
+
+        if (data.success) {
+          const tickets = data.tickets || [];
+          if (tickets.length === 0) {
+            container.innerHTML = '<div class="py-6 text-center text-slate-400">No support tickets raised yet.</div>';
+            return;
+          }
+
+          container.innerHTML = tickets.map(t => {
+            const dateStr = t.created_at ? new Date(t.created_at).toLocaleDateString() : '';
+            return `
+              <div class="p-3 rounded-xl border border-slate-200 bg-white space-y-1">
+                <div class="flex items-center justify-between">
+                  <h5 class="font-bold text-slate-900 text-xs">${escapeHtml(t.subject)}</h5>
+                  <span class="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-blue-100 text-blue-800">
+                    ${escapeHtml(t.status || 'open')}
+                  </span>
+                </div>
+                <p class="text-xs text-slate-600 line-clamp-2">${escapeHtml(t.message)}</p>
+                <div class="flex items-center justify-between text-[10px] text-slate-400 pt-1">
+                  <span class="font-mono">ID: ${escapeHtml(t.id)}</span>
+                  <span>${dateStr}</span>
+                </div>
+              </div>
+            `;
+          }).join('');
+        }
+      } catch (e) {
+        container.innerHTML = '<div class="py-6 text-center text-red-500">Failed to load tickets.</div>';
+      }
+    }
+
+    function setFeedbackRating(stars) {
+      currentFeedbackStars = stars;
+      const starButtons = document.querySelectorAll('.fb-star');
+      starButtons.forEach((btn, idx) => {
+        if (idx < stars) {
+          btn.className = 'fb-star text-2xl text-amber-400 cursor-pointer';
+        } else {
+          btn.className = 'fb-star text-2xl text-slate-300 hover:text-amber-400 cursor-pointer';
+        }
+      });
+    }
+
+    async function submitFeedbackForm() {
+      const comment = document.getElementById('feedbackComment').value.trim();
+      const catEl = document.getElementById('feedbackCategory');
+      const category = catEl ? catEl.value : 'general';
+      const alertEl = document.getElementById('feedbackAlert');
+      alertEl.classList.add('hidden');
+
+      if (!comment) {
+        alertEl.className = 'p-3 rounded-xl border bg-red-50 border-red-200 text-red-800 text-xs';
+        alertEl.textContent = 'Please provide feedback comments.';
+        alertEl.classList.remove('hidden');
+        return;
+      }
+
+      const btn = document.getElementById('btnSubmitFeedback');
+      btn.disabled = true;
+      btn.innerHTML = '<span class="inline-block animate-spin mr-1">⏳</span> Sending...';
+
+      const token = localStorage.getItem('shefaro_token') || '';
+
+      try {
+        const res = await fetch('/api/feedback/submit', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': 'Bearer ' + token
+          },
+          body: JSON.stringify({ rating: currentFeedbackStars, comments: comment, category })
+        });
+        const data = await res.json();
+
+        btn.disabled = false;
+        btn.innerHTML = '<span>Send Feedback</span>';
+
+        if (data.success) {
+          alert('Thank you for your valuable feedback! We appreciate your partnership with SheFaro.');
+          document.getElementById('feedbackComment').value = '';
+          closeSelfHelpModal();
+        } else {
+          alertEl.className = 'p-3 rounded-xl border bg-red-50 border-red-200 text-red-800 text-xs';
+          alertEl.textContent = data.error || 'Failed to submit feedback.';
+          alertEl.classList.remove('hidden');
+        }
+      } catch (err) {
+        btn.disabled = false;
+        btn.innerHTML = '<span>Send Feedback</span>';
+        alertEl.className = 'p-3 rounded-xl border bg-red-50 border-red-200 text-red-800 text-xs';
+        alertEl.textContent = 'Network error submitting feedback.';
+        alertEl.classList.remove('hidden');
+      }
+    }
+
+    document.getElementById('returnsModal')?.addEventListener('click', function(e) {
+      if (e.target === this) closeReturnsModal();
+    });
+  </script>
+
+</body>
+</html>

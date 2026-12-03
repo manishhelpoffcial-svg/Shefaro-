@@ -18,7 +18,9 @@ const htmlFiles = [
   'help.html',
   'login.html',
   'signup.html',
-  '404.html'
+  '404.html',
+  'panel.html',
+  'admin.html'
 ];
 
 for (const file of htmlFiles) {
@@ -33,6 +35,19 @@ for (const file of htmlFiles) {
 const srcAssets = path.join(__dirname, 'assets');
 const destAssets = path.join(publicDir, 'assets');
 fs.mkdirSync(destAssets, { recursive: true });
+
+// Copy JS files
+const srcJs = path.join(srcAssets, 'js');
+if (fs.existsSync(srcJs)) {
+  const destJs = path.join(destAssets, 'js');
+  fs.cpSync(srcJs, destJs, { recursive: true });
+}
+
+const srcImagesLower = path.join(srcAssets, 'images');
+if (fs.existsSync(srcImagesLower)) {
+  const destImagesLower = path.join(destAssets, 'images');
+  fs.cpSync(srcImagesLower, destImagesLower, { recursive: true });
+}
 
 const srcImages = path.join(srcAssets, 'Images');
 if (fs.existsSync(srcImages)) {

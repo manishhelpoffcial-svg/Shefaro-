@@ -1,4 +1,16 @@
 {
   "outputDirectory": "public",
-  "cleanUrls": true
+  "cleanUrls": true,
+  "rewrites": [
+    {
+      "source": "/",
+      "has": [
+        {
+          "type": "host",
+          "value": "panel.shefaro.in"
+        }
+      ],
+      "destination": "/panel.html"
+    }
+  ]
 }
